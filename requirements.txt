@@ -1,0 +1,4 @@
+# Core GUI & Storage dependencies (CPU engine works out-of-the-box)
+PySide6>=6.7.0
+Pillow>=10.0.0
+numpy>=1.26.0

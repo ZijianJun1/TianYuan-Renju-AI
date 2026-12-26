@@ -1,0 +1,58 @@
+# =====================================================================
+# TianYuan Renju AI — Open-Source Git Ignore Policy
+# Keeps the repository ultra-lightweight, private, and license-clean.
+# =====================================================================
+
+# Python & IDE
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.vscode/
+.idea/
+
+# Local runtime data, personal games, settings & logs
+/data/
+/scratch/
+*.db
+*.db-journal
+*.ini
+*.log
+
+# Heavy runtimes, PyInstaller bundles, legacy backups & Release zips
+/gpu_runtime/
+/app_opal/
+/app/
+/backup_v1/
+/release_dist/
+/src/_pyi_build/
+/dist/
+/build/
+*.exe
+*.dll
+*.so
+*.dylib
+*.o
+*.obj
+*.zip
+*.7z
+
+# Legacy standalone files
+天元国际连珠AI_便携离线版.html
+使用说明.txt
+
+# Proprietary fonts (do NOT redistribute commercial/OS fonts in public git)
+src/assets/fonts/*.ttf
+src/assets/fonts/*.otf
+src/assets/fonts/*.ttc
+
+# Heavy GPU weights & training checkpoints (distributed via GitHub Releases)
+models/*
+!models/README.md
+!models/alpharenju_v4_pretrained.json
+!models/pro_classics_300.json
+!models/golden_anchor_v4.bin.z

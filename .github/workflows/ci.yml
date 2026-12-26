@@ -1,0 +1,36 @@
+name: Engine & Unit CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  build-and-test-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Python dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Compile C++20 Renju Engine DLL
+        shell: pwsh
+        run: |
+          g++ --version
+          powershell -ExecutionPolicy Bypass -File src/engine/build_engine.ps1
+
+      - name: Run C++20 RIF 9.3 Golden Rules & Tactical Tests
+        shell: pwsh
+        run: |
+          python src/tests/test_engine_golden.py

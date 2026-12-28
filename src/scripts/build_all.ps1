@@ -27,7 +27,7 @@ if (-not $Windres -or -not (Test-Path -LiteralPath $Windres)) {
 }
 if (-not $Windres) { throw "windres not found alongside g++ or in PATH." }
 
-if ($ExtraDeps -and (Test-Path -LiteralPath $ExtraDeps)) {
+if ($ExtraDeps) {
     $env:PYTHONPATH = "$ExtraDeps;$SrcDir"
 } else {
     $env:PYTHONPATH = "$SrcDir"

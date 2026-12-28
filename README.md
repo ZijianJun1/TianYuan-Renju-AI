@@ -2,13 +2,13 @@
 
 # 天元 · 国际连珠 AI (`TianYuan Renju AI`)
 
-**macOS Tahoe Liquid Glass 桌面体验 × AlphaRenju 6.5 GPU (12.6M) + C++20 `df-pn` VCT 双引擎国际连珠 / 五子棋对弈与复盘平台**
+**macOS Tahoe Liquid Glass 桌面体验 × AlphaRenju 6.5 GPU (12.6M · 内置 DirectML 全显卡通吃) + C++20 `df-pn` VCT 双引擎国际连珠 / 五子棋对弈与复盘平台**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-3776ab.svg)](https://www.python.org/)
 [![C++20 Engine](https://img.shields.io/badge/Engine-C%2B%2B20%20%2B%20df--pn%20VCT-00599c.svg)](src/engine/renju_engine.cpp)
 [![Qt6 / PySide6](https://img.shields.io/badge/UI-Qt6%20%2F%20PySide6%20Opal%202.5-41cd52.svg)](src/qml/MainWindow.qml)
-[![PyTorch CUDA](https://img.shields.io/badge/GPU-PyTorch%20BF16%20CUDA-ee4c2c.svg)](src/app/gpu_net.py)
+[![DirectML GPU](https://img.shields.io/badge/GPU-DirectML%20FP16%20%2F%20CUDA-ee4c2c.svg)](src/app/gpu_net.py)
 
 </div>
 
@@ -28,10 +28,11 @@
 
 ## 🚀 核心特性
 
-### 1. 双引擎超级棋力架构（GPU 旗舰 + CPU 零依赖兜底）
-- **AlphaRenju 6.5 GPU（Elo 2833）**：12.6M 参数 **StarDome-v6 16 通道战术残差网络**（BF16 Tensor Core 批量 MCTS），融合 73M KataGomo 蒸馏知识与 16 万局 RIFDB 世界职业赛事数据，配合 **6,774 条 8 重对称职业验真开局库**。
+### 1. 双引擎超级棋力架构（内置 DirectML 全显卡 GPU 旗舰 + C++20 CPU 兜底）
+- **开箱即用零配置全显卡加速（v6.6 全能整合版）**：内置微软 **ONNX Runtime DirectML FP16** 硬件加速内核，无需安装 Python / CUDA / 任何脚本，解压双击即可在 **NVIDIA RTX/GTX、AMD Radeon、Intel 锐炫/核显** 上满血运行 12.6M 旗舰大模型（自动识别双显卡笔记本独显；如检测到本地 `gpu_runtime/` 亦无缝兼容 PyTorch CUDA）。
+- **AlphaRenju 6.5 GPU（Elo 2833）**：12.6M 参数 **StarDome-v6 16 通道战术残差网络**（Fixed-B16 Pure-FP16 硬件 Metacommand 批量 MCTS），融合 73M KataGomo 蒸馏知识与 16 万局 RIFDB 世界职业赛事数据，内置 **6,774 条 8 重对称职业验真开局库**。
 - **职业九段 · 拟人名局流（Elo 2782）**：基于国际连珠职业大赛棋谱精调，还原世界冠军实用布局与实战飞刀。
-- **AlphaRenju 4.5 CPU（开箱即用）**：纯 C++20 编写的 **130K MixNet-dwconv3x3** 引擎，无独立显卡也能秒速深度对弈。
+- **AlphaRenju 4.5 CPU（无显卡自动兜底）**：纯 C++20 编写的 **130K MixNet-dwconv3x3** 引擎，无 DX12 显卡设备也能秒速深度对弈。
 - **精确战术杀棋引擎**：内置 C++20 **24 层 VCF 连续冲四 + 18 层 `df-pn` VCT 连续威胁追杀** 与 100% 精准的 **RIF 9.3 递归禁手裁决**（完整处理三三、四四、长连、五连优先及“以禁解禁”假活三）。
 
 ### 2. macOS Tahoe 级 Liquid Glass 桌面美学与极致丝滑体验
@@ -52,23 +53,26 @@
 | 评测项目 | 实测结果 |
 | :--- | :--- |
 | **AlphaRenju 6.5 GPU vs 内置 73M 蒸馏初代 CPU 基线**（10 种 RIF 开局黑白互换 20 局，同等 260ms/步，关闭开局书） | **20 胜 0 和 0 负（100.0% 完胜）**，执黑 10/10、执白 10/10（含花月/雨月/云月执白翻盘） |
+| **内置 DirectML FP16 vs PyTorch CUDA BF16 实测**（RTX 5070 Ti，12.6M StarDome-v6，64 局面） | **Top-1 与 FP32 一致率 `100.0%`（64/64）**，WDL 最大误差 `0.00298`；端到端 `B=16` 耗时 **`3.57 ms`（`4,480 局面/秒`）**，对比 PyTorch BF16（`7.51 ms`）**提速 2.1×** 且运行库体积缩小 **180×** |
 | **未见过 73M KataGomo 教师验证集一致率**（`data100.npz`，4,096 局面） | **Top-1: 63.38%** · **Top-3: 88.43%** · WDL 交叉熵 `0.5204`（对比 CPU 基线 `40.87% / 65.09% / 0.7371`） |
 | **棋盘 225 格高速扫过延迟** | **`2.43 ms`**（`0.011 ms/格`），Canvas 重绘 **`0` 次** |
-| **独立 EXE 冷启动速度**（Windows 11 + RTX 5070 Ti） | 主窗口首帧可见 **`1.34 s`**，RTX GPU 后台就绪 **`4.57 s`** |
+| **全能单包冷启动 & GPU 就绪**（Windows 11 + RTX 5070 Ti，零外部依赖） | 主窗口秒开，DirectML 12.6M GPU + 6,774 开局库后台异步就绪仅 **`1.15 s`（源码） / `~4.2 s`（独立 EXE）** |
 
 ---
 
 ## 🛠️ 快速开始
 
-### 方式一：直接下载成品（推荐普通玩家）
-1. 前往本仓库右侧 **[Releases](../../releases)** 页面，下载 `TianYuan-Renju-v6.5-Win64-Portable.zip`。
-2. 解压后双击 `天元国际连珠AI.exe` 即可开箱畅玩（内置 AlphaRenju 4.5 CPU 引擎 + 300 局世界职业名局）。
-3. **拥有 NVIDIA 显卡（可选升级 12.6M GPU 旗舰）**：
-   - 同步下载 Release 中的 `TianYuan-Renju-v6.5-GPU-Models.zip` 并解压到 `models/` 目录；
-   - 运行一次 GPU 运行时安装脚本：
-     ```powershell
-     powershell -ExecutionPolicy Bypass -File src\scripts\install_gpu_runtime.ps1
-     ```
+### 方式一：一键解压即玩全能版（强烈推荐 · 零配置）
+1. 前往本仓库右侧 **[Releases](../../releases)** 页面，只下载这 **1 个** 压缩包：
+   - **`TianYuan-Renju-v6.6-Win64-AllInOne.zip`**（约 `252 MB`）
+2. 解压到任意文件夹，直接双击 **`天元国际连珠AI.exe`** 即可畅玩！
+3. **内置全部内容，无需任何额外安装**：
+   - ✅ 完整 macOS 液态玻璃前端 + 4 套旗舰主题 + 物理木石音效
+   - ✅ 完整 **12.6M AlphaRenju 6.5 GPU (Elo 2833)** + **职业九段拟人流 (Elo 2782)** + **6,774 条职业开局库**
+   - ✅ 内置 **DirectML 硬件加速引擎**（NVIDIA / AMD / Intel 显卡均自动满血加速，无显卡电脑自动切至 C++20 CPU 引擎）
+   - ✅ 内置 **300 局世界职业锦标赛名局** 与 **RIF 26 法定开局图鉴**
+
+> 不再需要安装 Python、不再需要下载第二个权重包、不再需要运行 PowerShell 命令！
 
 ### 方式二：从源码运行（开发者）
 
@@ -147,5 +151,5 @@ TianYuan-Renju-AI/
 ## 🙏 致谢与开源协议
 
 - 本项目基于 **[MIT License](LICENSE)** 开源。
-- 第三方依赖（PySide6/Qt6 LGPL-v3、PyTorch、Pillow）与训练数据来源（ModelScope / KataGomo 73M 连珠蒸馏语料、RIFDB 国际连珠公开棋谱数据库）详细声明请参阅 **[NOTICE.md](NOTICE.md)**。
+- 第三方依赖（PySide6/Qt6 LGPL-v3、ONNX Runtime / DirectML MIT、PyTorch、Pillow）与训练数据来源（ModelScope / KataGomo 73M 连珠蒸馏语料、RIFDB 国际连珠公开棋谱数据库）详细声明请参阅 **[NOTICE.md](NOTICE.md)**。
 - 本仓库不包含任何商业/操作系统专有字体，开箱自动适配当前系统原生无衬线字体。

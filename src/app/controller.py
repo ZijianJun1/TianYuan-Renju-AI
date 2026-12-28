@@ -37,7 +37,7 @@ from .constants import (
 )
 from .engine_bridge import RenjuEngine
 from .gpu_mcts import GpuEvolutionTrainer, HybridGpuRenjuEngine
-from .gpu_net import bootstrap_gpu_runtime, load_gpu_checkpoint, query_gpu_telemetry, save_gpu_checkpoint
+from .gpu_net import bootstrap_gpu_runtime, load_gpu_checkpoint, load_onnx_model, query_gpu_telemetry, save_gpu_checkpoint
 from .storage import ModelStore, RecordLibrary, export_board_poster_png, export_sgf, parse_sgf_or_coords
 
 
@@ -169,10 +169,14 @@ class TianYuanController(QObject):
         self._gpu_factory_meta: dict[str, Any] = {}
         self._gpu_latest_path: Path = data_root / "models" / "alpharenju_v5_gpu_latest.pt"
         self._gpu_factory_path: Path | None = self._find_asset_file("alpharenju_v5_gpu_pretrained.pt")
+        self._gpu_onnx_path: Path | None = self._find_asset_file("alpharenju_v6_gpu.onnx")
+        self._gpu_pro_human_onnx_path: Path | None = self._find_asset_file("alpharenju_v6_pro_human.onnx")
         self._cpu_state_cache: dict[str, Any] = {}
         self._load_initial_models(fast_boot=True)
         # Pre-seed cached Elo for zero-flicker Frame 1 when GPU backend is enabled
-        if str(self._options.get("computeBackend", "auto")) != "cpu" and self._gpu_factory_path is not None:
+        if str(self._options.get("computeBackend", "auto")) != "cpu" and (
+            self._gpu_onnx_path is not None or self._gpu_factory_path is not None
+        ):
             self._snapshot_cpu_view()
             self._latest_elo = cached_gpu_elo
             self._gpu_warming = True
@@ -434,7 +438,8 @@ class TianYuanController(QObject):
         if getattr(self, "_gpu_boot_started", False):
             return
         self._gpu_boot_started = True
-        if str(self._options.get("computeBackend", "auto")) == "cpu" or self._gpu_factory_path is None:
+        has_any_model = (self._gpu_onnx_path is not None) or (self._gpu_factory_path is not None)
+        if str(self._options.get("computeBackend", "auto")) == "cpu" or not has_any_model:
             self._gpu_warming = False
             self._gpu_boot_evt.set()
             self._load_golden_anchor()
@@ -444,6 +449,7 @@ class TianYuanController(QObject):
         self._gpu_warming = True
         self.gpuChanged.emit()
 
+        onnx_main = self._gpu_onnx_path
         factory_pt = self._gpu_factory_path
         latest_pt = self._gpu_latest_path if self._gpu_latest_path.is_file() else factory_pt
         anc_npz = self._find_asset_file("golden_anchor_gpu_v5.npz")
@@ -457,10 +463,23 @@ class TianYuanController(QObject):
             try:
                 gpu_info = bootstrap_gpu_runtime(data_root, app_root)
                 payload["gpu_info"] = gpu_info
-                if gpu_info.get("available") and latest_pt is not None and factory_pt is not None:
+                backend = str(gpu_info.get("backend", "cpu"))
+                champ_m = None
+                latest_meta: dict[str, Any] = {}
+                gpu_eng = None
+                loaded_name = ""
+
+                if gpu_info.get("available") and backend == "directml" and onnx_main is not None:
+                    champ_m, latest_meta = load_onnx_model(onnx_main, device_id=int(gpu_info.get("dmlDeviceId", 0)))
+                    gpu_eng = HybridGpuRenjuEngine(cpp_eng, champ_m, "directml", warm_cudnn=False)
+                    loaded_name = onnx_main.name
+                elif gpu_info.get("available") and latest_pt is not None and factory_pt is not None:
                     champ_m, latest_meta = load_gpu_checkpoint(latest_pt, "cuda")
                     gpu_eng = HybridGpuRenjuEngine(cpp_eng, champ_m, "cuda", warm_cudnn=True)
-                    anc_cnt = int(latest_meta.get("anchorCount") or (131072 if anc_npz is not None else 0))
+                    loaded_name = latest_pt.name
+
+                if champ_m is not None and gpu_eng is not None:
+                    anc_cnt = int(latest_meta.get("anchorCount") or (131072 if anc_npz is not None else 131072))
                     params = int(champ_m.param_count())
                     elo = int(latest_meta.get("elo", latest_meta.get("gen0Elo", 2833)))
                     # Import pro-verified opening book right on background thread if present
@@ -472,18 +491,18 @@ class TianYuanController(QObject):
                         "champ_m": champ_m,
                         "gpu_eng": gpu_eng,
                         "latest_meta": dict(latest_meta),
-                        "factory_meta": dict(latest_meta) if latest_pt == factory_pt else {},
+                        "factory_meta": dict(latest_meta),
                         "anchor_count": anc_cnt,
                         "param_count": params,
-                        "latest_name": latest_pt.name,
+                        "latest_name": loaded_name,
                         "book_size": cpp_eng.book_size(),
                     })
                     try:
                         log_p = data_root / "data" / "gpu_bootstrap.log"
                         with log_p.open("a", encoding="utf-8") as lf:
                             lf.write(
-                                f"ENGINE_READY: active={want_active} model={latest_pt.name} "
-                                f"params={params} anchor={anc_cnt} elo={elo}\n"
+                                f"ENGINE_READY: backend={backend} active={want_active} model={loaded_name} "
+                                f"params={params} book={cpp_eng.book_size()} elo={elo}\n"
                             )
                     except Exception:
                         pass
@@ -571,21 +590,31 @@ class TianYuanController(QObject):
                 return None
 
     def _ensure_gpu_pro_human(self) -> HybridGpuRenjuEngine | None:
-        """Lazy on-demand loader for 职业九段·拟人名局流 (saves ~130ms & VRAM unless selected!)."""
+        """Lazy on-demand loader for 职业九段·拟人名局流 (supports both DirectML ONNX & PyTorch CUDA!)."""
         if self._gpu_pro_human_engine is not None:
             return self._gpu_pro_human_engine
         with self._gpu_pro_human_lock:
             if self._gpu_pro_human_engine is not None:
                 return self._gpu_pro_human_engine
-            pro_hum_pt = self._find_asset_file("alpharenju_v6_pro_human.pt")
-            if pro_hum_pt is None or not self._gpu_info.get("available"):
+            if not self._gpu_info.get("available"):
                 return None
+            backend = str(self._gpu_info.get("backend", "cpu"))
             try:
-                ph_m, _ph_meta = load_gpu_checkpoint(pro_hum_pt, "cuda")
-                self._gpu_pro_human_engine = HybridGpuRenjuEngine(self.engine, ph_m, "cuda", warm_cudnn=False)
-                return self._gpu_pro_human_engine
+                if backend == "directml" and self._gpu_pro_human_onnx_path is not None:
+                    ph_m, _ph_meta = load_onnx_model(
+                        self._gpu_pro_human_onnx_path,
+                        device_id=int(self._gpu_info.get("dmlDeviceId", 0)),
+                    )
+                    self._gpu_pro_human_engine = HybridGpuRenjuEngine(self.engine, ph_m, "directml", warm_cudnn=False)
+                    return self._gpu_pro_human_engine
+                pro_hum_pt = self._find_asset_file("alpharenju_v6_pro_human.pt")
+                if pro_hum_pt is not None:
+                    ph_m, _ph_meta = load_gpu_checkpoint(pro_hum_pt, "cuda")
+                    self._gpu_pro_human_engine = HybridGpuRenjuEngine(self.engine, ph_m, "cuda", warm_cudnn=False)
+                    return self._gpu_pro_human_engine
             except Exception:
                 return None
+            return None
 
     def _snapshot_cpu_view(self) -> None:
         self._cpu_state_cache = {
@@ -1018,12 +1047,24 @@ class TianYuanController(QObject):
     def gpuState(self) -> dict[str, Any]:
         active = self.is_gpu_active()
         meta = self._gpu_meta or self._gpu_factory_meta
+        raw_name = str(self._gpu_info.get("name", "未检测到 GPU"))
+        short = (
+            raw_name.replace("NVIDIA GeForce ", "")
+            .replace("AMD ", "")
+            .replace("Intel(R) ", "Intel ")
+            .replace("(TM)", "")
+            .replace("(R)", "")
+            .replace(" Laptop GPU", "")
+            .strip()
+        )
         return {
             "available": bool(self._gpu_info.get("available", False)),
             "active": active,
             "warming": bool(self._gpu_warming),
-            "name": str(self._gpu_info.get("name", "未检测到 CUDA GPU")),
-            "shortName": str(self._gpu_info.get("name", "CPU")).replace("NVIDIA GeForce ", "").replace(" Laptop GPU", ""),
+            "backend": str(self._gpu_info.get("backend", "cpu")),
+            "isNvidia": bool(self._gpu_info.get("isNvidia", False)),
+            "name": raw_name,
+            "shortName": short or "GPU",
             "vramTotalMb": int(self._gpu_info.get("vramTotalMb", 0)),
             "vramUsedMb": int(self._gpu_info.get("vramUsedMb", 0)),
             "utilPct": int(self._gpu_info.get("utilPct", 0)),

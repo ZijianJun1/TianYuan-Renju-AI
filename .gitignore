@@ -25,6 +25,7 @@ venv/
 
 # Heavy runtimes, PyInstaller bundles, legacy backups & Release zips
 /gpu_runtime/
+/_ort_build_deps/
 /app_opal/
 /app/
 /backup_v1/
@@ -40,6 +41,9 @@ venv/
 *.obj
 *.zip
 *.7z
+*.mp4
+B站封面_*.png
+B%E7%AB%99*
 
 # Legacy standalone files
 天元国际连珠AI_便携离线版.html

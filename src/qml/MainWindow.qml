@@ -398,7 +398,9 @@ ApplicationWindow {
                         OpalText {
                             text: (app.gpuState.shortName || "GPU")
                                   + (app.gpuState.active
-                                      ? (" · " + (app.gpuState.utilPct || 0) + "% · " + ((app.gpuState.vramUsedMb || 0) / 1024).toFixed(1) + "/" + ((app.gpuState.vramTotalMb || 12226) / 1024).toFixed(0) + "GB")
+                                      ? (app.gpuState.isNvidia && (app.gpuState.vramUsedMb > 0 || app.gpuState.utilPct > 0)
+                                          ? (" · " + (app.gpuState.utilPct || 0) + "% · " + ((app.gpuState.vramUsedMb || 0) / 1024).toFixed(1) + "/" + Math.max(1, Math.round((app.gpuState.vramTotalMb || 12226) / 1024)) + "GB")
+                                          : (" · " + (app.gpuState.precision || "DirectML FP16") + (app.gpuState.vramTotalMb >= 512 ? (" · " + Math.max(1, Math.round(app.gpuState.vramTotalMb / 1024)) + "GB") : "")))
                                       : " (CPU)")
                             size: 10.5; mono: true; font.weight: Font.DemiBold
                             color: app.gpuState.active ? ink.good : ink.secondary

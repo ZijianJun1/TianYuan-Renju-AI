@@ -5,7 +5,8 @@ This project builds upon and gratefully acknowledges the following open-source l
 
 ## Runtime & Build Dependencies
 - **PySide6 / Qt 6** — Licensed under LGPL v3 / GPL v3. Dynamically linked in binary distributions.
-- **PyTorch** (optional GPU acceleration runtime) — Licensed under BSD-3-Clause.
+- **ONNX Runtime & DirectML** (bundled zero-setup GPU inference engine for NVIDIA / AMD / Intel DX12 GPUs) — Licensed under MIT License (Microsoft).
+- **PyTorch** (optional CUDA training/fallback runtime) — Licensed under BSD-3-Clause.
 - **Pillow (PIL)** — Licensed under the Historical Permission Notice and Disclaimer (HPND).
 - **NumPy** — Licensed under BSD-3-Clause.
 

@@ -180,7 +180,9 @@ def _eval_batch_gpu(
     use_bf16: bool = True,
     sym_avg: int = 1,
 ) -> tuple[Any, Any, Any]:
-    """Run a single batched CUDA BF16 forward pass -> (policy_probs_np[B,225], wdl_np[B,3], ml_np[B])."""
+    """Run a single batched GPU forward pass (DirectML FP16 or CUDA BF16) -> (policy_probs_np[B,225], wdl_np[B,3], ml_np[B])."""
+    if getattr(model, "backend", "") == "directml":
+        return model.eval_batch_np(grids_np, turns_np, forb_np, sym_avg=sym_avg)
     import numpy as np  # type: ignore
     import torch  # type: ignore
     import torch.nn.functional as F  # type: ignore
@@ -238,24 +240,29 @@ class HybridGpuRenjuEngine:
     """Interactive + Benchmark GPU Engine combining RTX 5070 Ti StarDomeResNetSE with C++ 24-ply df-pn VCT."""
 
     def __init__(self, cpp_engine: RenjuEngine, model: Any, device: str = "cuda", warm_cudnn: bool = True) -> None:
-        import torch  # type: ignore
-
         self.cpp = cpp_engine
         self.model = model
-        self.device = torch.device(device)
-        self.use_bf16 = bool(torch.cuda.is_bf16_supported())
-        # Fast interactive cuDNN warm for (1, 16) (~180ms with cudnn.benchmark=False)
-        if warm_cudnn:
-            try:
-                in_ch = int(getattr(self.model, "in_channels", 8))
-                amp_dt = torch.bfloat16 if self.use_bf16 else torch.float16
-                with torch.no_grad(), torch.amp.autocast("cuda", dtype=amp_dt):
-                    for _wb in (1, 16):
-                        _dx = torch.zeros((_wb, in_ch, N, N), device=self.device, dtype=torch.float32).to(memory_format=torch.channels_last)
-                        self.model(_dx)
-                torch.cuda.synchronize()
-            except Exception:
-                pass
+        self.backend = str(getattr(model, "backend", "cuda"))
+        if self.backend == "directml":
+            self.device = "directml"
+            self.use_bf16 = False
+        else:
+            import torch  # type: ignore
+
+            self.device = torch.device(device)
+            self.use_bf16 = bool(torch.cuda.is_bf16_supported())
+            # Fast interactive cuDNN warm for (1, 16) (~180ms with cudnn.benchmark=False)
+            if warm_cudnn:
+                try:
+                    in_ch = int(getattr(self.model, "in_channels", 8))
+                    amp_dt = torch.bfloat16 if self.use_bf16 else torch.float16
+                    with torch.no_grad(), torch.amp.autocast("cuda", dtype=amp_dt):
+                        for _wb in (1, 16):
+                            _dx = torch.zeros((_wb, in_ch, N, N), device=self.device, dtype=torch.float32).to(memory_format=torch.channels_last)
+                            self.model(_dx)
+                    torch.cuda.synchronize()
+                except Exception:
+                    pass
         self._lock = threading.Lock()
         self._stop_evt = threading.Event()
         self._live: dict[str, Any] = {

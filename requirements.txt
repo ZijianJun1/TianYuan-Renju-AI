@@ -1,4 +1,8 @@
-# Core GUI & Storage dependencies (CPU engine works out-of-the-box)
+# Core Desktop UI & Graphics
 PySide6>=6.7.0
 Pillow>=10.0.0
 numpy>=1.26.0
+
+# Zero-setup Windows DirectML GPU Inference (NVIDIA / AMD / Intel DX12 all-in-one, ~25 MB)
+onnxruntime-directml>=1.20.0; sys_platform == "win32"
+onnxruntime>=1.20.0; sys_platform != "win32"

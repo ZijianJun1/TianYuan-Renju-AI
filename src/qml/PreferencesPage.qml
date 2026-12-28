@@ -560,12 +560,12 @@ RowLayout {
                             Layout.fillWidth: true; spacing: 12
                             ColumnLayout {
                                 Layout.fillWidth: true; Layout.minimumWidth: 0; spacing: 2
-                                OpalText { Layout.fillWidth: true; text: "AI 算力加速后端（RTX GPU / CPU）" }
+                                OpalText { Layout.fillWidth: true; text: "AI 算力加速后端（DirectML 全显卡 / CUDA / CPU）" }
                                 OpalText {
                                     Layout.fillWidth: true
                                     text: app.gpuState.available
                                           ? ("已检测到 " + app.gpuState.name + " (" + app.gpuState.precision + ")，运行 12.6M StarDome-v6 职业融合网络 (Elo 2833)")
-                                          : "未检测到独立 CUDA 显卡，当前自动运行纯 CPU 引擎 (AlphaRenju 4.5)"
+                                          : "未检测到硬件加速显卡，当前自动运行纯 CPU 引擎 (AlphaRenju 4.5)"
                                     size: 11.5; color: ink.secondary; wrapMode: Text.Wrap
                                 }
                             }

@@ -1,4 +1,8 @@
+// China mirrors help local builds; on CI (GitHub-hosted runners) use official sources.
+val isCI = System.getenv("CI") == "true"
+
 fun rewriteChinaMirrors(repos: org.gradle.api.artifacts.dsl.RepositoryHandler) {
+    if (isCI) return
     repos.all {
         if (this is org.gradle.api.artifacts.repositories.MavenArtifactRepository) {
             val u = url.toString()
@@ -18,10 +22,16 @@ fun rewriteChinaMirrors(repos: org.gradle.api.artifacts.dsl.RepositoryHandler) {
 
 allprojects {
     repositories {
-        maven { url = uri("https://maven.aliyun.com/repository/google") }
-        maven { url = uri("https://maven.aliyun.com/repository/public") }
-        maven { url = uri("https://mirrors.cloud.tencent.com/nexus/repository/maven-public/") }
-        maven { url = uri("https://storage.flutter-io.cn/download.flutter.io") }
+        if (isCI) {
+            google()
+            mavenCentral()
+            maven { url = uri("https://storage.googleapis.com/download.flutter.io") }
+        } else {
+            maven { url = uri("https://maven.aliyun.com/repository/google") }
+            maven { url = uri("https://maven.aliyun.com/repository/public") }
+            maven { url = uri("https://mirrors.cloud.tencent.com/nexus/repository/maven-public/") }
+            maven { url = uri("https://storage.flutter-io.cn/download.flutter.io") }
+        }
     }
     rewriteChinaMirrors(repositories)
     buildscript {

@@ -1,0 +1,58 @@
+name: tianyuan_mobile
+description: "天元 · 国际连珠 AI Mobile — 原生 iOS 26 Liquid Glass 风格国际连珠与 12.6M 神经网络对弈"
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.14.4
+
+dependencies:
+  flutter:
+    sdk: flutter
+  cupertino_icons: ^1.0.8
+  cupertino_ui: ^1.1.8
+  http: ^1.2.2
+  shared_preferences: ^2.3.3
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: false
+  assets:
+    - assets/data/pro_classics_300.json
+    - assets/icon/tianyuan_icon.png
+    - assets/audio/stone_black_0.wav
+    - assets/audio/stone_white_0.wav
+    - assets/audio/win.wav
+    - assets/audio/chime.wav
+  shaders:
+    - assets/shaders/liquid_glass.frag
+    - assets/shaders/droplet_lens.frag
+  fonts:
+    - family: SFProDisplay
+      fonts:
+        - asset: assets/fonts/SFProDisplay-Regular.ttf
+          weight: 400
+        - asset: assets/fonts/SFProDisplay-Medium.ttf
+          weight: 500
+        - asset: assets/fonts/SFProDisplay-Semibold.ttf
+          weight: 600
+        - asset: assets/fonts/SFProDisplay-Bold.ttf
+          weight: 700
+        - asset: assets/fonts/SFProDisplay-Bold.ttf
+          weight: 800
+    - family: PingFangSC
+      fonts:
+        - asset: assets/fonts/PingFangSC-Regular.ttf
+          weight: 400
+        - asset: assets/fonts/PingFangSC-Medium.ttf
+          weight: 500
+        - asset: assets/fonts/PingFangSC-Semibold.ttf
+          weight: 600
+        - asset: assets/fonts/PingFangSC-Semibold.ttf
+          weight: 700
+        - asset: assets/fonts/PingFangSC-Semibold.ttf
+          weight: 800

@@ -2,19 +2,28 @@
 
 # 天元 · 国际连珠 AI (`TianYuan Renju AI`)
 
-**macOS Tahoe Liquid Glass 桌面体验 × AlphaRenju 6.5 GPU (12.6M · 内置 DirectML 全显卡通吃) + C++20 `df-pn` VCT 双引擎国际连珠 / 五子棋对弈与复盘平台**
+**旗舰液态玻璃跨端体验（Windows 桌面版 × Android 手机离线版）× AlphaRenju 6.5 (12.6M 神经网络 · Elo 2833) + C++20 `df-pn` VCT 双引擎国际连珠 / 五子棋对弈与复盘平台**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-3776ab.svg)](https://www.python.org/)
+[![Android ARM64 APK](https://img.shields.io/badge/Android-ARM64%20Offline%20APK-3ddc84.svg)](../../releases/latest)
+[![Flutter](https://img.shields.io/badge/Mobile-Flutter%20%2B%20NDK%20C%2B%2B20-02569b.svg)](mobile_app/README.md)
+[![Python 3.12+](https://img.shields.io/badge/Desktop-Python%203.12%2B%20Qt6-3776ab.svg)](src/qml/MainWindow.qml)
 [![C++20 Engine](https://img.shields.io/badge/Engine-C%2B%2B20%20%2B%20df--pn%20VCT-00599c.svg)](src/engine/renju_engine.cpp)
-[![Qt6 / PySide6](https://img.shields.io/badge/UI-Qt6%20%2F%20PySide6%20Opal%202.5-41cd52.svg)](src/qml/MainWindow.qml)
-[![DirectML GPU](https://img.shields.io/badge/GPU-DirectML%20FP16%20%2F%20CUDA-ee4c2c.svg)](src/app/gpu_net.py)
+[![DirectML GPU](https://img.shields.io/badge/GPU-DirectML%20FP16%20%2F%20ONNX-ee4c2c.svg)](src/app/gpu_net.py)
 
 </div>
 
 ---
 
 ## ✨ 界面预览
+
+### 📱 Android 移动旗舰版（完整离线 12.6M · 液态玻璃流体动效）
+
+| 星海 · 深空（人机实战 · Elo 2833） | 晴空 · 樱花（浅色动态飘樱） | AI 斗蛐蛐（双引擎实时对抗） | 液态玻璃球面滑块 & 26 法定开局 |
+| :---: | :---: | :---: | :---: |
+| <img src="docs/screenshots/mobile_arena_starsea.png" width="210" /> | <img src="docs/screenshots/mobile_arena_sakura.png" width="210" /> | <img src="docs/screenshots/mobile_aivai_clash.png" width="210" /> | <img src="docs/screenshots/mobile_academy_glass.png" width="210" /> |
+
+### 🖥️ Windows 桌面旗舰版
 
 | 欧泊 · 极简苹果（浅色 · 本榧金木） | 晴空樱花（深色 · 胡桃深木 · GPU 飘樱） |
 | :---: | :---: |
@@ -62,8 +71,17 @@
 
 ## 🛠️ 快速开始
 
-### 方式一：一键解压即玩全能版（强烈推荐 · 零配置）
-1. 前往本仓库右侧 **[Releases](../../releases)** 页面，只下载这 **1 个** 压缩包：
+### 📱 Android 手机版：单包 APK 下载即装（100% 离线 · 零广告）
+1. 前往本仓库右侧 **[Releases](../../releases/latest)** 页面，下载安卓正式安装包：
+   - **`TianYuan-Renju-Android-v1.0-arm64.apk`**（`82.7 MB`，ARM64 签名正式包）
+2. 手机直接安装即可离线畅玩，完整内置：
+   - ✅ **完整 12.6M AlphaRenju 6.5 FP16 神经网络（Elo 2833）** + **6,774 条职业验真开局库** + **C++20 NDK 24 层 VCF / 18 层 `df-pn` VCT 引擎**
+   - ✅ **自研 GLSL 液态玻璃滑块**：球面光学折射、几何原生果冻弹簧与橡皮筋边缘越界回弹、深浅色丝滑渐变过渡、Edge-to-Edge 全面屏零白边适配
+   - ✅ **双人对弈 / 人机对弈（6 档棋力与执黑执白直选）/ AI 斗蛐蛐观战** + 防误触二次确认落子
+   - ✅ **300 局世界职业名局库**、**RIF 9.3 禁手透视实验室** 与 **26 法定开局图鉴**
+
+### 🖥️ Windows 桌面版：一键解压即玩全能版（零配置）
+1. 前往本仓库 **[v6.6.0 Release](../../releases/tag/v6.6.0)** 页面，下载：
    - **`TianYuan-Renju-v6.6-Win64-AllInOne.zip`**（约 `252 MB`）
 2. 解压到任意文件夹，直接双击 **`天元国际连珠AI.exe`** 即可畅玩！
 3. **内置全部内容，无需任何额外安装**：
@@ -140,7 +158,12 @@ TianYuan-Renju-AI/
 │   ├── scripts/                     # 打包脚本、GPU 运行时安装、蒸馏与职业融合训练脚本
 │   └── tests/                       # 规则黄金测试与 UI 全量回归验证
 ├── models/                          # 内置轻量 CPU 引擎与 300 名局（GPU 权重从 Release 下载）
-├── docs/screenshots/                # 界面展示图
+├── mobile_app/                      # Flutter + C++20 NDK + ONNX Mobile 安卓移动旗舰版
+│   ├── android/app/src/main/cpp/    # C++20 NDK 原生引擎与 JNI 桥接
+│   ├── assets/shaders/              # GLSL 液态玻璃球面折射着色器 (droplet_lens.frag)
+│   ├── lib/                         # 四套主题、液态玻璃流体物理、对弈/棋谱/开局/设置四端页面
+│   └── preview_server.py            # 电脑端 440×910 手机实时预览服务（直连本地 AI 引擎）
+├── docs/screenshots/                # 桌面版 & 安卓版界面展示图
 ├── requirements.txt
 ├── LICENSE                          # MIT License
 └── NOTICE.md                        # 第三方协议与开源数据集致谢

@@ -60,3 +60,20 @@ models/*
 !models/alpharenju_v4_pretrained.json
 !models/pro_classics_300.json
 !models/golden_anchor_v4.bin.z
+
+# Android / Flutter Mobile build outputs, signing keys & proprietary fonts
+*.apk
+*.aab
+*.jks
+*.keystore
+mobile_app/build/
+mobile_app/.dart_tool/
+mobile_app/.preview_profile/
+mobile_app/.preview_last.log
+mobile_app/android/.gradle/
+mobile_app/android/app/.cxx/
+mobile_app/android/key.properties
+mobile_app/android/local.properties
+mobile_app/android/app/src/main/assets/models/
+mobile_app/assets/fonts/*.ttf
+mobile_app/assets/fonts/*.otf

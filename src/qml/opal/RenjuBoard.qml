@@ -679,7 +679,7 @@ Item {
                     }
                 }
                 OpalText {
-                    text: app.aiLiveText || ((app.gpuState.engineLabel || "AlphaRenju 6.5") + " 深度推演中...")
+                    text: app.aiLiveText || ((app.gpuState.engineLabel || "AlphaRenju 7.0 Apex") + " 深度推演中...")
                     size: 11.5; mono: true; font.weight: Font.DemiBold; color: ink.title
                 }
             }

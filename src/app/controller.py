@@ -150,9 +150,9 @@ class TianYuanController(QObject):
         self._gpu_warming = False
         self._gpu_champ_model: Any = None
         cached_gpu_name = str(self._settings.value("cache/gpuName", "") or "")
-        cached_gpu_elo = int(self._settings.value("cache/gpuElo", 2833) or 2833)
+        cached_gpu_elo = int(self._settings.value("cache/gpuElo", 3080) or 3080)
         cached_gpu_anchor = int(self._settings.value("cache/gpuAnchor", 131072) or 131072)
-        cached_gpu_params = int(self._settings.value("cache/gpuParams", 12587205) or 12587205)
+        cached_gpu_params = int(self._settings.value("cache/gpuParams", 29130405) or 29130405)
         self._gpu_anchor_count = cached_gpu_anchor
         self._gpu_param_count = cached_gpu_params
         self._gpu_info: dict[str, Any] = {
@@ -308,11 +308,10 @@ class TianYuanController(QObject):
         self._lab_overnight_cycles = 0
         self._lab_overnight_promos = 0
         self._lab_status_line = (
-            f"AlphaRenju 6.5 GPU ({self._gpu_info.get('name', 'CUDA')} · {self._gpu_info.get('precision', 'BF16')}) 就绪 · "
-            f"12.6M 职业融合 StarDome-v6 + {self._gpu_anchor_count} 局 73M 锚点 · Elo {self._latest_elo}。"
+            f"AlphaRenju 7.0 Apex ({self._gpu_info.get('name', 'GPU')} · {self._gpu_info.get('precision', 'FP16')}) 就绪 · "
+            f"29.1M StarDome-v7 + C++20 原生 DAG-MCTS · Elo {self._latest_elo}。"
             if (self.is_gpu_active() or self._gpu_warming) else
-            f"AlphaRenju 4.5 CPU 深算重标 + 73M 黄金锚点就绪 · "
-            f"Fishtest 五项式 SPRT + 十代锚点 Gen-{self._anchor_gen} (Elo {self._anchor_elo})。"
+            f"ApexNNUE 7.0 CPU 引擎就绪 · 四向增量 NNUE + 40层 df-pn VCT (Elo {self._latest_elo})。"
         )
         self._lab_progress_pct = 0.0
         self._lab_progress_text = "就绪"
@@ -933,8 +932,8 @@ class TianYuanController(QObject):
             tag = AI_PROFILES[k].get("tag", "")
             sub = AI_PROFILES[k]["subtitle"]
             if not gpu and k in ("grandmaster", "master", "pro", "fast"):
-                tag = "4.5 CPU"
-                sub = sub.replace("12.6M 职业融合", "130K MixNet").replace("12.6M 策略直觉", "130K 策略直觉").replace("批量 MCTS", "8层 PVS 引擎")
+                tag = "7.0 CPU"
+                sub = sub.replace("29.1M StarDome-v7", "ApexNNUE-v7").replace("29.1M 原生 DAG-MCTS", "ApexNNUE-v7 PVS").replace("29.1M ", "ApexNNUE ")
             btn_text = f"{name} · {tag}" if tag and tag not in name else name
             out.append({"id": k, "name": name, "tag": tag, "subtitle": sub, "buttonText": btn_text})
         return out
@@ -947,7 +946,7 @@ class TianYuanController(QObject):
         for k in keys:
             name = AI_PROFILES[k]["name"]
             if not gpu and k == "evolved_master":
-                name = "AlphaRenju 4.5 CPU 宗师"
+                name = "ApexNNUE 7.0 CPU 宗师"
             out.append({"id": k, "name": name, "tag": AI_PROFILES[k].get("tag", ""), "subtitle": AI_PROFILES[k]["subtitle"]})
         return out
 
@@ -1146,7 +1145,7 @@ class TianYuanController(QObject):
             "top1Acc": float(meta.get("top1Acc", 0.0)),
             "top3Acc": float(meta.get("top3Acc", 0.0)),
             "anchorCount": int(self._gpu_trainer.anchor_count) if (active and self._gpu_trainer) else (self._gpu_anchor_count if (active or self._gpu_warming) else self.engine.anchor_size()),
-            "engineLabel": "AlphaRenju 6.5 GPU" if (active or self._gpu_warming) else "AlphaRenju 4.5 CPU",
+            "engineLabel": "AlphaRenju 7.0 Apex" if (active or self._gpu_warming) else "ApexNNUE 7.0 CPU",
         }
 
     @Property("QVariantMap", notify=labChanged)
@@ -1344,7 +1343,7 @@ class TianYuanController(QObject):
             if self._ai_level in ("gen0", "cpu_master", "pro_human"):
                 ai_title = AI_PROFILES[self._ai_level]["name"]
             else:
-                ai_title = "天元 · AlphaRenju 6.5 GPU" if gpu else "天元 · AlphaRenju 4.5 CPU"
+                ai_title = "天元 · AlphaRenju 7.0 Apex" if gpu else "天元 · ApexNNUE 7.0 CPU"
             return (
                 ("玩家 (执黑)", ai_title) if self._human_color == BLACK else (ai_title, "玩家 (执白)")
             )
@@ -1352,7 +1351,7 @@ class TianYuanController(QObject):
             return ("棋手 A (执黑)", "棋手 B (执白)")
         def _pname(k: str, fallback: str) -> str:
             if not gpu and k == "evolved_master":
-                return "AlphaRenju 4.5 CPU 宗师"
+                return "ApexNNUE 7.0 CPU 宗师"
             return AI_PROFILES.get(k, {}).get("name", fallback)
         return (_pname(self._cricket_black, "黑方 AI"), _pname(self._cricket_white, "白方 AI"))
 
@@ -1878,8 +1877,8 @@ class TianYuanController(QObject):
         req_id = self._ai_req_id
         self._ai_thinking = True
         self._ai_live_text = (
-            f"AlphaRenju 6.5 GPU ({self._gpu_info.get('name', 'CUDA')}) 正在推演支招..."
-            if use_gpu else "AlphaRenju 4.5 正在为您推演支招..."
+            f"AlphaRenju 7.0 Apex ({self._gpu_info.get('name', 'GPU')}) 正在推演支招..."
+            if use_gpu else "ApexNNUE 7.0 正在为您推演支招..."
         )
         self.aiLiveChanged.emit()
         self._ai_live_timer.start()
@@ -2237,12 +2236,12 @@ class TianYuanController(QObject):
             sb_s = lv["softBudgetMs"] / 1000.0
             d = lv["depthReached"]
             if use_gpu:
-                new_txt = f"GPU 6.5 ({self._gpu_info.get('name', 'RTX').replace('NVIDIA GeForce ', '').replace(' Laptop GPU', '')}) · D{d} · {lv['nodes']} 模拟 · {el_s:.1f}s / {sb_s:.1f}s"
+                new_txt = f"Apex 7.0 ({self._gpu_info.get('name', 'GPU').replace('NVIDIA GeForce ', '').replace(' Laptop GPU', '')}) · D{d} · {lv['nodes']} 模拟 · {el_s:.1f}s / {sb_s:.1f}s"
             else:
                 k_nodes = lv["nodes"] / 1000.0
                 d_txt = f"D{d} · " if d > 0 else ""
                 n_txt = f" · {k_nodes:.1f}k" if lv["nodes"] >= 1000 else ""
-                new_txt = f"AlphaRenju 4.5 CPU 深算中 · {d_txt}{el_s:.1f}s / {sb_s:.1f}s{n_txt}"
+                new_txt = f"ApexNNUE 7.0 CPU 深算中 · {d_txt}{el_s:.1f}s / {sb_s:.1f}s{n_txt}"
             if new_txt != self._ai_live_text:
                 self._ai_live_text = new_txt
                 self.aiLiveChanged.emit()
@@ -2260,8 +2259,8 @@ class TianYuanController(QObject):
         req_id = self._ai_req_id
         self._ai_thinking = True
         self._ai_live_text = (
-            f"AlphaRenju 6.5 GPU ({self._gpu_info.get('name', 'CUDA').replace('NVIDIA GeForce ', '')}) 批量 MCTS 深算中..."
-            if use_gpu_now else "AlphaRenju 4.5 CPU 空间卷积深算中..."
+            f"AlphaRenju 7.0 Apex ({self._gpu_info.get('name', 'GPU').replace('NVIDIA GeForce ', '')}) 原生 DAG-MCTS 深算中..."
+            if use_gpu_now else "ApexNNUE 7.0 CPU 增量深算中..."
         )
         self.aiLiveChanged.emit()
         self._ai_live_timer.start()
@@ -2808,7 +2807,7 @@ class TianYuanController(QObject):
             self._lab_progress_pct = 1.0
             self._lab_progress_text = "完成"
             self.labChanged.emit()
-            ver_lbl = "AlphaRenju 6.5 GPU" if self.is_gpu_active() else "AlphaRenju 4.5 CPU"
+            ver_lbl = "AlphaRenju 7.0 Apex" if self.is_gpu_active() else "ApexNNUE 7.0 CPU"
             self.toast.emit(f"{ver_lbl} 主动特训完成 · Gen-{self._generation} (滚动 Elo {self._latest_elo})", "good")
 
     @Slot()
@@ -2918,7 +2917,7 @@ class TianYuanController(QObject):
             p = self._save_gpu_state(snapshot=True)
             self.labChanged.emit()
             if p is not None:
-                self.toast.emit(f"已保存 AlphaRenju 6.5 GPU Gen-{self._generation} 至 {p.name}", "good")
+                self.toast.emit(f"已保存 AlphaRenju 7.0 Apex Gen-{self._generation} 至 {p.name}", "good")
             return
         p = self.model_store.save_latest(self._build_model_payload(), snapshot_if_promoted=True)
         self._checkpoints = self.model_store.list_checkpoints()
@@ -2941,7 +2940,7 @@ class TianYuanController(QObject):
             self.labChanged.emit()
             self.arenaChanged.emit()
             self.gpuChanged.emit()
-            self.toast.emit(f"已恢复至 AlphaRenju 6.5 GPU 职业融合旗舰基线 (Gen-0 · Elo {self._latest_elo})", "good")
+            self.toast.emit(f"已恢复至 AlphaRenju 7.0 Apex 旗舰基线 (Gen-0 · Elo {self._latest_elo})", "good")
             return
         self.engine.learner_reset()
         self._drifted_warning = False

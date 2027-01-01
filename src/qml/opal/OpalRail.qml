@@ -73,7 +73,7 @@ Rectangle {
             Layout.fillWidth: true; Layout.minimumWidth: 0; spacing: 1
             OpalText { text: "天元 · 连珠"; size: 14; font.weight: Font.DemiBold; Layout.fillWidth: true }
             OpalText {
-                text: ((app.gpuState.active || app.gpuState.warming) ? "AlphaRenju 6.5 · " : "v4.5 CPU · ") + "Elo " + app.labState.latestElo
+                text: ((app.gpuState.active || app.gpuState.warming) ? "AlphaRenju 7.0 · " : "v7.0 CPU · ") + "Elo " + app.labState.latestElo
                 size: 11; color: ink.secondary; mono: true; Layout.fillWidth: true
             }
         }

@@ -536,7 +536,7 @@ class HybridGpuRenjuEngine:
                 "hardBudgetMs": hard_ms,
                 "timeExtended": time_ext,
                 "statusCode": status_code,
-                "statusText": f"GPU 6.5 · {STATUS_LABELS.get(status_code, '星穹深算')}",
+                "statusText": f"Apex 7.0 · {STATUS_LABELS.get(status_code, '星穹深算')}",
                 "pv": [coord_to_str(p // N, p % N) for p in pv_positions[:12]],
                 "candidates": cands,
                 "topCandidates": cands,

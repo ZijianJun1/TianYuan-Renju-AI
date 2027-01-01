@@ -124,7 +124,7 @@ Item {
                 id: thinkIslandText
                 Layout.fillWidth: true; Layout.minimumWidth: 0; elide: Text.ElideRight
                 size: 12; mono: true; font.weight: Font.DemiBold
-                text: app.aiLiveText || ((app.gpuState.engineLabel || "AlphaRenju 6.5 GPU") + " 深度推演中…")
+                text: app.aiLiveText || ((app.gpuState.engineLabel || "AlphaRenju 7.0 Apex") + " 深度推演中…")
             }
         }
 
@@ -144,7 +144,7 @@ Item {
             OpalText {
                 Layout.fillWidth: true; Layout.minimumWidth: 0; elide: Text.ElideRight
                 size: 12; font.weight: Font.DemiBold
-                text: "⚡ 正在后台唤醒 RTX 显卡 · AlphaRenju 6.5 GPU…"
+                text: "⚡ 正在后台唤醒 GPU · AlphaRenju 7.0 Apex…"
             }
         }
 

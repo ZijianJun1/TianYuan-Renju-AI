@@ -20,7 +20,7 @@ OpalSheet {
         { title: "热切换主题：晴空樱花", sub: "京都春晴飘樱 · 柔粉奶霜透光", group: "主题切换", glyph: "sparkles", kbd: "", action: () => { app.setOption("sceneTheme", "sakura"); app.setOption("mode", "auto"); app.setOption("accent", "rose"); desk.showNotice("已热切换至「晴空樱花」", "good") } },
         { title: "热切换主题：素简 · 昼夜", sub: "画廊黑白极简 · 随昼夜自动换幕", group: "主题切换", glyph: "sparkles", kbd: "", action: () => { app.setOption("sceneTheme", "monochrome"); app.setOption("mode", "auto"); app.setOption("accent", "graphite"); desk.showNotice("已热切换至「素简 · 昼夜」", "good") } },
         { title: "开始新对局", sub: "清空棋盘并按当前规则重新开局", group: "快捷命令", glyph: "refresh", kbd: "Ctrl+N", action: () => { desk.nav(0); app.startNewGame("") } },
-        { title: "召唤 AI 支招", sub: "AlphaRenju 6.5 GPU 实时推荐当前最佳着法", group: "快捷命令", glyph: "sparkles", kbd: "H", action: () => { desk.nav(0); app.requestHint() } },
+        { title: "召唤 AI 支招", sub: "AlphaRenju 7.0 Apex 实时推荐当前最佳着法", group: "快捷命令", glyph: "sparkles", kbd: "H", action: () => { desk.nav(0); app.requestHint() } },
         { title: "全盘复盘雷达分析", sub: "逐手计算胜率曲线与妙手/败着/漏杀", group: "快捷命令", glyph: "radar", kbd: "", action: () => app.analyzeCurrentGame() },
         { title: "切换禅意专注模式", sub: "隐藏侧栏与检查器，沉浸式大棋盘对弈", group: "快捷命令", glyph: "focus", kbd: "F", action: () => { desk.nav(0); app.toggleFocusMode() } },
         { title: "对弈舞台", sub: "人机对弈 · 双人轮流 · AI 斗蛐蛐", group: "导航", glyph: "arena", kbd: "Ctrl+1", action: () => desk.nav(0) },

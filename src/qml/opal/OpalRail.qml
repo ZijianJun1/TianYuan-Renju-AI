@@ -134,8 +134,8 @@ Rectangle {
                         contentItem: RowLayout {
                             anchors.fill: parent; anchors.leftMargin: 8; anchors.rightMargin: 6; spacing: 6
                             Rectangle {
-                                width: 11; height: 11; radius: 5.5; color: modelData.swatch
-                                border.width: 0.8; border.color: "#44000000"
+                                Layout.preferredWidth: 11; Layout.preferredHeight: 11; radius: 5.5; color: modelData.swatch
+                                border.width: 0.9; border.color: ink.dark ? "#58ffffff" : "#44000000"
                             }
                             OpalText {
                                 Layout.fillWidth: true; Layout.minimumWidth: 0; text: modelData.name; size: 11.5

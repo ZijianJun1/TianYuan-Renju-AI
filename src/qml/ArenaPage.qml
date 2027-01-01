@@ -67,7 +67,9 @@ Item {
                             OpalText { text: info.blackSub; size: 10.5; color: ink.secondary; Layout.fillWidth: true; Layout.minimumWidth: 0; elide: Text.ElideRight }
                         }
                         Rectangle {
-                            height: 28; width: Math.max(54, blkClk.implicitWidth + 16); radius: 8
+                            Layout.preferredHeight: 28
+                            Layout.preferredWidth: Math.max(54, Math.ceil(blkClk.implicitWidth) + 16)
+                            radius: 8; clip: true
                             color: clk.blackLow ? Qt.alpha(ink.bad, 0.18) : ink.wash
                             border.width: 1; border.color: clk.blackLow ? ink.bad : ink.hair
                             OpalText {
@@ -106,7 +108,9 @@ Item {
                             OpalText { text: info.whiteSub; size: 10.5; color: ink.secondary; Layout.fillWidth: true; Layout.minimumWidth: 0; elide: Text.ElideRight }
                         }
                         Rectangle {
-                            height: 28; width: Math.max(54, whtClk.implicitWidth + 16); radius: 8
+                            Layout.preferredHeight: 28
+                            Layout.preferredWidth: Math.max(54, Math.ceil(whtClk.implicitWidth) + 16)
+                            radius: 8; clip: true
                             color: clk.whiteLow ? Qt.alpha(ink.bad, 0.18) : ink.wash
                             border.width: 1; border.color: clk.whiteLow ? ink.bad : ink.hair
                             OpalText {
@@ -352,8 +356,8 @@ Item {
                     visible: arenaPage.inspectorTab === 0
                     Layout.fillWidth: true
                     Layout.fillHeight: true
-                    Layout.leftMargin: -16
-                    Layout.rightMargin: -16
+                    Layout.leftMargin: -24
+                    Layout.rightMargin: -24
                     clip: true
                     contentHeight: cfgCol.implicitHeight + 14
                     boundsBehavior: Flickable.DragAndOvershootBounds
@@ -361,9 +365,9 @@ Item {
 
                     ColumnLayout {
                         id: cfgCol
-                        x: 16
+                        x: 24
                         y: 4
-                        width: parent.width - 32
+                        width: parent.width - 48
                         spacing: 12
 
                         ColumnLayout {
@@ -575,7 +579,9 @@ Item {
                                 Layout.fillWidth: true
                                 OpalText { text: "国际大赛规则协议"; size: 11.5; font.weight: Font.DemiBold; color: ink.secondary; Layout.fillWidth: true }
                                 Rectangle {
-                                    height: 20; width: rTag.implicitWidth + 12; radius: 6
+                                    Layout.preferredHeight: 20
+                                    Layout.preferredWidth: Math.ceil(rTag.implicitWidth) + 14
+                                    radius: 6; clip: true
                                     color: info.renjuActive ? Qt.alpha(ink.bad, 0.14) : Qt.alpha(ink.good, 0.14)
                                     OpalText {
                                         id: rTag; anchors.centerIn: parent; size: 10.5; font.weight: Font.DemiBold
@@ -662,21 +668,37 @@ Item {
 
                         RowLayout {
                             Layout.fillWidth: true; spacing: 6
-                            OpalText { text: (app.gpuState.engineLabel || "AlphaRenju 6.5") + " 算路遥测"; size: 12; font.weight: Font.DemiBold; color: ink.secondary; Layout.fillWidth: true; Layout.minimumWidth: 0; elide: Text.ElideRight }
+                            OpalText {
+                                text: (app.gpuState.engineLabel || "AlphaRenju 7.0 Apex") + " 算路遥测"
+                                size: 12; font.weight: Font.DemiBold; color: ink.secondary
+                                Layout.fillWidth: true; Layout.minimumWidth: 0; elide: Text.ElideRight
+                            }
                             Rectangle {
                                 visible: !!tel.bookHit
-                                height: 22; width: bkTxt.implicitWidth + 12; radius: 6
+                                Layout.preferredHeight: 22
+                                Layout.preferredWidth: Math.ceil(bkTxt.implicitWidth) + 14
+                                radius: 6; clip: true
                                 color: Qt.alpha(ink.accent, 0.16)
                                 OpalText { id: bkTxt; anchors.centerIn: parent; size: 10.5; font.weight: Font.DemiBold; color: ink.accent; text: "开局记忆" }
                             }
                             Rectangle {
-                                height: 22; width: stTxt.implicitWidth + 14; radius: 6
+                                readonly property string shortStatus: (tel.bookHit && String(tel.statusText || "").indexOf("开局") >= 0)
+                                    ? "8重对称命中"
+                                    : String(tel.statusText || "待命")
+                                Layout.preferredHeight: 22
+                                Layout.preferredWidth: Math.min(126, Math.ceil(stTxt.implicitWidth) + 16)
+                                Layout.maximumWidth: 126
+                                radius: 6; clip: true
                                 color: (tel.statusCode === 3 || tel.statusCode === 4 || tel.statusCode === 2)
                                        ? Qt.alpha(ink.bad, 0.16) : Qt.alpha(ink.good, 0.15)
                                 OpalText {
-                                    id: stTxt; anchors.centerIn: parent; size: 11; font.weight: Font.DemiBold
+                                    id: stTxt
+                                    anchors { fill: parent; leftMargin: 7; rightMargin: 7 }
+                                    horizontalAlignment: Text.AlignHCenter
+                                    elide: Text.ElideRight
+                                    size: 10.5; font.weight: Font.DemiBold
                                     color: (tel.statusCode === 3 || tel.statusCode === 4 || tel.statusCode === 2) ? ink.bad : ink.good
-                                    text: tel.statusText
+                                    text: parent.shortStatus
                                 }
                             }
                         }
@@ -732,9 +754,28 @@ Item {
                             }
                         }
 
-                        OpalText {
-                            Layout.fillWidth: true; wrapMode: Text.Wrap; size: 11; color: ink.good
-                            text: tel.learnMsg
+                        OpalCard {
+                            visible: !!tel.learnMsg
+                            Layout.fillWidth: true
+                            implicitHeight: learnRow.implicitHeight + 14
+                            curve: 10
+                            color: Qt.alpha(ink.good, ink.dark ? 0.10 : 0.08)
+                            border.color: Qt.alpha(ink.good, ink.dark ? 0.28 : 0.22)
+                            RowLayout {
+                                id: learnRow
+                                anchors { fill: parent; leftMargin: 10; rightMargin: 10; topMargin: 7; bottomMargin: 7 }
+                                spacing: 7
+                                Rectangle {
+                                    Layout.preferredWidth: 7; Layout.preferredHeight: 7; radius: 3.5
+                                    Layout.alignment: Qt.AlignVCenter
+                                    color: ink.good
+                                }
+                                OpalText {
+                                    Layout.fillWidth: true; Layout.minimumWidth: 0
+                                    wrapMode: Text.Wrap; size: 11; color: ink.good; font.weight: Font.Medium
+                                    text: tel.learnMsg
+                                }
+                            }
                         }
 
                         Rectangle { Layout.fillWidth: true; height: 1; color: ink.hair }
@@ -918,9 +959,9 @@ Item {
                                     contentItem: RowLayout {
                                         anchors.fill: parent; anchors.leftMargin: 6; anchors.rightMargin: 5; spacing: 4
                                         Rectangle {
-                                            width: 7; height: 7; radius: 4
+                                            Layout.preferredWidth: 7; Layout.preferredHeight: 7; radius: 3.5
                                             color: modelData.color === 1 ? "#1d1d1f" : "#ffffff"
-                                            border.width: 1; border.color: "#50808080"
+                                            border.width: 1; border.color: modelData.color === 1 ? (ink.dark ? "#88ffffff" : "#50808080") : "#50808080"
                                         }
                                         OpalText {
                                             Layout.fillWidth: true; mono: true; size: 11

@@ -248,9 +248,9 @@ class TianYuanController(QObject):
             "movesLeft": "-",
             "bookHit": False,
             "learnMsg": (
-                f"AlphaRenju 7.0 Apex ({self._gpu_info.get('name', 'GPU')} · {p_m} StarDome-v7 · Elo {self._latest_elo}) 已就绪"
+                f"AlphaRenju 7.0 Apex · {p_m} StarDome-v7 GPU 引擎已就绪 · Elo {self._latest_elo}"
                 if (self.is_gpu_active() or self._gpu_warming) else
-                f"ApexNNUE 7.0 CPU 引擎 (Elo {self._latest_elo} · 8重开局书 {self._book_entries} 条) 已就绪"
+                f"ApexNNUE 7.0 CPU 引擎已就绪 · Elo {self._latest_elo} · 8重开局书 {self._book_entries} 条"
             ),
         }
 
@@ -576,7 +576,7 @@ class TianYuanController(QObject):
                     f"{p_m} {arch_tag} + C++20 原生 DAG-MCTS · Elo {self._latest_elo}。"
                 )
                 self._telemetry["learnMsg"] = (
-                    f"AlphaRenju 7.0 Apex ({self._gpu_info.get('name', 'GPU')} · {p_m} {arch_tag} · Elo {self._latest_elo}) 已就绪"
+                    f"AlphaRenju 7.0 Apex · {p_m} {arch_tag} GPU 引擎已就绪 · Elo {self._latest_elo}"
                 )
             # Cache GPU metadata so next startup paints accurate header on Frame 1 (<0.7s)!
             try:

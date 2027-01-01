@@ -217,7 +217,7 @@ Item {
 
                     // Result / Status Badge
                     Rectangle {
-                        width: 48; height: 46; radius: 12
+                        Layout.preferredWidth: 48; Layout.preferredHeight: 46; radius: 12; clip: true
                         color: modelData.winner === 1 ? "#1b1e28" : (modelData.winner === 2 ? "#f2f3f7" : ink.wash)
                         border.width: 1; border.color: ink.border
                         OpalText {
@@ -241,18 +241,18 @@ Item {
                             }
                             Rectangle {
                                 visible: modelData.mode === "pro_classic"
-                                height: 20; width: 58; radius: 6; color: Qt.alpha(ink.warn, 0.18)
+                                Layout.preferredHeight: 20; Layout.preferredWidth: 58; radius: 6; clip: true; color: Qt.alpha(ink.warn, 0.18)
                                 border.width: 1; border.color: Qt.alpha(ink.warn, 0.40)
                                 OpalText { anchors.centerIn: parent; text: "职业名局"; size: 10; color: ink.warn; font.weight: Font.Bold }
                             }
                             Rectangle {
                                 visible: !!modelData.openingCode
-                                height: 20; width: oLbl.implicitWidth + 12; radius: 6; color: ink.selected
+                                Layout.preferredHeight: 20; Layout.preferredWidth: Math.ceil(oLbl.implicitWidth) + 14; radius: 6; clip: true; color: ink.selected
                                 OpalText { id: oLbl; anchors.centerIn: parent; text: modelData.openingCode + " " + modelData.openingName + "局"; size: 10.5; color: ink.link; font.weight: Font.DemiBold }
                             }
                             Rectangle {
                                 visible: !!modelData.hasAnalysis
-                                height: 20; width: 54; radius: 6; color: Qt.alpha(ink.good, 0.16)
+                                Layout.preferredHeight: 20; Layout.preferredWidth: 54; radius: 6; clip: true; color: Qt.alpha(ink.good, 0.16)
                                 OpalText { anchors.centerIn: parent; text: "已复盘"; size: 10.5; color: ink.good; font.weight: Font.DemiBold }
                             }
                             OpalText { visible: !libPage.compactLib; text: modelData.createdAt; mono: true; size: 11; color: ink.muted }

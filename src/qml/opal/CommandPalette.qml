@@ -193,7 +193,7 @@ OpalSheet {
                     anchors { fill: parent; leftMargin: 10; rightMargin: 10 }
                     spacing: 10
                     Rectangle {
-                        width: 28; height: 28; radius: 8
+                        Layout.preferredWidth: 28; Layout.preferredHeight: 28; radius: 8
                         color: resRow.isSel ? Qt.alpha(ink.accent, ink.dark ? 0.28 : 0.16) : ink.wash
                         RenjuIcon { anchors.centerIn: parent; name: modelData.glyph; size: 15; tone: resRow.isSel ? ink.accent : ink.secondary }
                     }
@@ -203,7 +203,7 @@ OpalSheet {
                         OpalText { visible: !!modelData.sub; text: modelData.sub; size: 11; color: ink.secondary; Layout.fillWidth: true }
                     }
                     Rectangle {
-                        height: 22; width: grpLbl.implicitWidth + 14; radius: 7
+                        Layout.preferredHeight: 22; Layout.preferredWidth: Math.ceil(grpLbl.implicitWidth) + 14; radius: 7; clip: true
                         color: ink.wash; border.width: 1; border.color: ink.hair
                         OpalText { id: grpLbl; anchors.centerIn: parent; text: modelData.kbd || modelData.group; size: 10.5; color: ink.secondary; font.weight: Font.Medium }
                     }

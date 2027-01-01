@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Window
 
-// Apple HIG Optical Liquid Glass Continuous Slider (Two-Mass Jelly + Signed Acceleration Inertia + GPU `droplet_lens.frag.qsb`)
+// 1:1 Direct Port of TianYuan Mobile `LiquidJellyController` Continuous Optical Liquid Glass Slider
 Slider {
     id: sl
     implicitHeight: 32
@@ -15,7 +15,7 @@ Slider {
     readonly property bool useShader: !ink.opaque && GraphicsInfo.api !== GraphicsInfo.Software
     property real lensVal: 0.0
 
-    // Two-Mass Liquid Jelly physics chasing visualPosition
+    // Exact Mobile `LiquidJellyController` Two-Mass State (`kTrail=195, cTrail=14.2`, `kBreath=128, cBreath=9.0`)
     property real leadPos: visualPosition
     property real tailPos: visualPosition
     property real tailVel: 0.0
@@ -24,68 +24,60 @@ Slider {
     property real leadAccel: 0.0
     property real breath: 0.0
     property real breathVel: 0.0
+    property real _lastTickMs: 0.0
     property real jellyScaleX: 1.0
     property real jellyScaleY: 1.0
     property real jellyLagPx: 0.0
 
     function clampVal(v, lo, hi) { return v < lo ? lo : (v > hi ? hi : v) }
-    function smoothTanh(x) { if (x > 6.0) return 1.0; if (x < -6.0) return -1.0; var e = Math.exp(2.0 * x); return (e - 1.0) / (e + 1.0) }
-    function easeOutBack(t) { var s = 1.65; var u = t - 1.0; return 1.0 + u * u * ((s + 1.0) * u + s) }
+    function easeOutBack(t) { var s = 1.70158; var u = t - 1.0; return 1.0 + u * u * ((s + 1.0) * u + s) }
+
+    function ensureTicking() {
+        if (!slPhysics.running) {
+            _lastTickMs = Date.now()
+            slPhysics.start()
+        }
+    }
 
     function updateGeom() {
         if (ink.reduced) {
             jellyScaleX = 1.0; jellyScaleY = 1.0; jellyLagPx = 0.0
             return
         }
-        var lag = (leadPos - tailPos) * 5.2
-        var tensionBlend = 0.22 + 0.78 * smoothTanh((lag * tailVel) * 14.0)
-        var signedAccel = leadAccel * smoothTanh(leadVel * 5.0)
-
-        var lagStretch = clampVal(Math.abs(lag) * tensionBlend * 0.30, -0.085, 0.145)
-        var velStretch = clampVal(Math.min(Math.abs(tailVel) * 4.2, 10.0) * 0.0085, 0.0, 0.065)
-        var accelKick = clampVal(clampVal(signedAccel * 2.8, -55.0, 55.0) * 0.0014, -0.055, 0.055)
-        var breathWobble = clampVal(breath * 0.72, -0.105, 0.11)
-        var stretch = clampVal(lagStretch + velStretch + accelKick + breathWobble, -0.11, 0.22)
+        var lag = (leadPos - tailPos) * 4.5
+        var lagStretch = clampVal(Math.abs(lag) * 0.22, 0.0, 0.12)
+        var velStretch = clampVal(Math.min(Math.abs(tailVel) * 4.0, 10.0) * 0.005, 0.0, 0.045)
+        var accelKick = clampVal(Math.min(Math.abs(leadAccel) * 2.5, 40.0) * 0.0006, 0.0, 0.025)
+        var breathWobble = clampVal(breath * 0.58, -0.07, 0.085)
+        var stretch = clampVal(lagStretch + velStretch + accelKick + breathWobble, -0.07, 0.17)
         jellyScaleX = 1.0 + stretch
-        jellyScaleY = clampVal(1.0 / Math.pow(jellyScaleX, 0.58), 0.87, 1.08)
-        jellyLagPx = clampVal(-lag * 4.2, -6.5, 6.5)
+        jellyScaleY = clampVal(1.0 / Math.pow(jellyScaleX, 0.54), 0.90, 1.05)
+        jellyLagPx = clampVal(-lag * 4.8, -6.0, 6.0)
     }
 
     onVisualPositionChanged: {
         leadPos = visualPosition
-        if (!slPhysics.running) slPhysics.start()
+        ensureTicking()
         if (lensVal > 0.01) trackSrc.scheduleUpdate()
     }
 
     onPressedChanged: {
         if (pressed) {
-            slSettleTimer.stop()
             prevLeadPos = visualPosition
-            breathVel -= 0.85
-            if (!slPhysics.running) slPhysics.start()
+            breathVel -= 0.72
+            ensureTicking()
             trackSrc.scheduleUpdate()
             slLensAnim.stop()
             slLensAnim.to = 1.0
-            slLensAnim.duration = ink.reduced ? 0 : 200
+            slLensAnim.duration = ink.reduced ? 0 : 230
             slLensAnim.start()
         } else {
-            breathVel -= 1.15
-            if (!slPhysics.running) slPhysics.start()
-            slSettleTimer.restart()
-        }
-    }
-
-    Timer {
-        id: slSettleTimer
-        interval: 90
-        repeat: false
-        onTriggered: {
-            if (!sl.pressed) {
-                slLensAnim.stop()
-                slLensAnim.to = 0.0
-                slLensAnim.duration = ink.reduced ? 0 : 380
-                slLensAnim.start()
-            }
+            breathVel -= 0.95
+            ensureTicking()
+            slLensAnim.stop()
+            slLensAnim.to = 0.0
+            slLensAnim.duration = ink.reduced ? 0 : 360
+            slLensAnim.start()
         }
     }
 
@@ -100,21 +92,22 @@ Slider {
         id: slPhysics
         running: false
         onTriggered: {
-            var dt = sl.clampVal(frameTime, 0.002, 0.033)
-            var h = dt * 0.25
-            for (var s = 0; s < 4; s++) {
-                // Lush two-mass liquid jelly (tailPos zeta=0.45, breath zeta=0.34 -> ~520ms organic settle!)
-                var fT = (sl.leadPos - sl.tailPos) * 135.0 - sl.tailVel * 10.6
+            var now = Date.now()
+            var dt = sl._lastTickMs > 0 ? sl.clampVal((now - sl._lastTickMs) / 1000.0, 0.002, 0.033) : 0.016
+            sl._lastTickMs = now
+            var h = dt * 0.5
+            for (var s = 0; s < 2; s++) {
+                var fT = (sl.leadPos - sl.tailPos) * 195.0 - sl.tailVel * 14.2
                 sl.tailVel += fT * h
                 sl.tailPos += sl.tailVel * h
-                var fB = -sl.breath * 108.0 - sl.breathVel * 7.0
+                var fB = -sl.breath * 128.0 - sl.breathVel * 9.0
                 sl.breathVel += fB * h
                 sl.breath += sl.breathVel * h
             }
             var iv = (sl.leadPos - sl.prevLeadPos) / dt
             var ov = sl.leadVel
-            sl.leadVel = sl.leadVel * 0.60 + iv * 0.40
-            sl.leadAccel = sl.leadAccel * 0.68 + sl.clampVal((sl.leadVel - ov) / dt, -30.0, 30.0) * 0.32
+            sl.leadVel = sl.leadVel * 0.72 + iv * 0.28
+            sl.leadAccel = sl.leadAccel * 0.78 + ((sl.leadVel - ov) / dt) * 0.22
             sl.prevLeadPos = sl.leadPos
             sl.updateGeom()
 
@@ -190,11 +183,10 @@ Slider {
         width: dropW
         height: dropH
 
-        // Resting crisp white pill (inherits lush jelly rebound seamlessly through dissolve!)
         Item {
             anchors.centerIn: parent
-            width: 26.0 * (1.0 + (sl.jellyScaleX - 1.0) * 0.78)
-            height: 18.0 * (1.0 + (sl.jellyScaleY - 1.0) * 0.78)
+            width: 26.0 * (1.0 + (sl.jellyScaleX - 1.0) * 0.62)
+            height: 18.0 * (1.0 + (sl.jellyScaleY - 1.0) * 0.62)
             visible: thumbRoot.restAlpha > 0.01
             opacity: thumbRoot.restAlpha
             Rectangle {
@@ -212,7 +204,6 @@ Slider {
             }
         }
 
-        // Elevated weightless optical Liquid Glass droplet refracting the colored track bar beneath!
         Item {
             anchors.fill: parent
             visible: thumbRoot.rawT > 0.01

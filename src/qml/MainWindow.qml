@@ -370,7 +370,7 @@ ApplicationWindow {
                         anchors.centerIn: parent
                         spacing: 5
                         OpalText {
-                            text: (app.gpuState.engineLabel || "AlphaRenju 4.5") + " · Elo " + app.labState.latestElo
+                            text: (app.gpuState.engineLabel || "AlphaRenju 7.0 Apex") + " · Elo " + app.labState.latestElo
                             size: 11; mono: true; font.weight: Font.DemiBold
                             color: (app.gpuState.active || app.gpuState.warming) ? ink.link : ink.good
                         }

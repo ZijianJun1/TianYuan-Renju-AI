@@ -352,8 +352,8 @@ Item {
                     visible: arenaPage.inspectorTab === 0
                     Layout.fillWidth: true
                     Layout.fillHeight: true
-                    Layout.leftMargin: -12
-                    Layout.rightMargin: -12
+                    Layout.leftMargin: -16
+                    Layout.rightMargin: -16
                     clip: true
                     contentHeight: cfgCol.implicitHeight + 14
                     boundsBehavior: Flickable.DragAndOvershootBounds
@@ -361,9 +361,9 @@ Item {
 
                     ColumnLayout {
                         id: cfgCol
-                        x: 12
+                        x: 16
                         y: 4
-                        width: parent.width - 24
+                        width: parent.width - 32
                         spacing: 12
 
                         ColumnLayout {

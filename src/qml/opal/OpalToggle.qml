@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Window
 
-// Apple HIG Optical Liquid Glass Switch (Drag + Click + Two-Mass Jelly + GPU `droplet_lens.frag.qsb`!)
+// Apple HIG Optical Liquid Glass Switch (Drag + Click + Two-Mass Jelly + Signed Acceleration + GPU `droplet_lens.frag.qsb`)
 AbstractButton {
     id: toggle
     checkable: true
@@ -27,9 +27,13 @@ AbstractButton {
     property real posVel: 0.0
     property real targetPos: checked ? 1.0 : 0.0
     property bool springActive: false
+    property bool arrivalArmed: false
 
     property real tailPos: checked ? 1.0 : 0.0
     property real tailVel: 0.0
+    property real prevLeadPos: checked ? 1.0 : 0.0
+    property real leadVel: 0.0
+    property real leadAccel: 0.0
     property real breath: 0.0
     property real breathVel: 0.0
     property real edgeTension: 0.0
@@ -42,13 +46,15 @@ AbstractButton {
     property bool dragging: false
     property real pressStartX: 0.0
     property bool _ready: false
+    property bool _suppressExternalGlide: false
 
     function clampVal(v, lo, hi) { return v < lo ? lo : (v > hi ? hi : v) }
-    function easeOutBack(t) { var s = 1.70158; var u = t - 1.0; return 1.0 + u * u * ((s + 1.0) * u + s) }
+    function smoothTanh(x) { if (x > 6.0) return 1.0; if (x < -6.0) return -1.0; var e = Math.exp(2.0 * x); return (e - 1.0) / (e + 1.0) }
+    function easeOutBack(t) { var s = 1.65; var u = t - 1.0; return 1.0 + u * u * ((s + 1.0) * u + s) }
 
     function rubberBand(raw) {
-        var lim = 0.24
-        var coeff = 0.55
+        var lim = 0.22
+        var coeff = 0.52
         if (raw < 0.0) { var oL = -raw; return -(oL * coeff * lim) / (lim + oL * coeff) }
         if (raw > 1.0) { var oR = raw - 1.0; return 1.0 + (oR * coeff * lim) / (lim + oR * coeff) }
         return raw
@@ -56,10 +62,17 @@ AbstractButton {
 
     function updateGeom() {
         if (ink.reduced) { jellyScaleX = 1.0; jellyScaleY = 1.0; return }
-        var lag = Math.abs(pos - tailPos)
-        var stretch = clampVal(lag * 0.26 + Math.abs(smoothEdgeTension) * 0.09 + breath * 0.48, -0.07, 0.17)
+        var lag = pos - tailPos
+        var tensionBlend = 0.22 + 0.78 * smoothTanh((lag * tailVel) * 4.5)
+        var signedAccel = leadAccel * smoothTanh(leadVel * 1.4)
+        var lagStretch = clampVal(Math.abs(lag) * tensionBlend * 0.30, -0.085, 0.145)
+        var velStretch = clampVal(Math.min(Math.abs(tailVel), 10.0) * 0.0085, 0.0, 0.065)
+        var accelKick = clampVal(clampVal(signedAccel, -55.0, 55.0) * 0.0014, -0.055, 0.055)
+        var edgeStretch = clampVal(Math.abs(smoothEdgeTension) * 0.095, 0.0, 0.095)
+        var breathWobble = clampVal(breath * 0.72, -0.105, 0.11)
+        var stretch = clampVal(lagStretch + velStretch + accelKick + edgeStretch + breathWobble, -0.11, 0.22)
         jellyScaleX = 1.0 + stretch
-        jellyScaleY = clampVal(1.0 / Math.pow(jellyScaleX, 0.54), 0.90, 1.05)
+        jellyScaleY = clampVal(1.0 / Math.pow(jellyScaleX, 0.58), 0.87, 1.08)
     }
 
     function bloomLens() {
@@ -73,20 +86,23 @@ AbstractButton {
         swSettleTimer.stop()
         swLensAnim.stop()
         if (ink.reduced) { lensVal = 0.0; return }
-        swLensAnim.to = 0.0; swLensAnim.duration = 340; swLensAnim.start()
+        swLensAnim.to = 0.0; swLensAnim.duration = 380; swLensAnim.start()
     }
 
     function glideTo(dest, withBloom) {
         targetPos = dest
         if (ink.reduced) {
-            pos = dest; tailPos = dest; posVel = 0; tailVel = 0; springActive = false
+            pos = dest; tailPos = dest; prevLeadPos = dest; posVel = 0; tailVel = 0
+            springActive = false; arrivalArmed = false
             updateGeom()
             return
         }
+        arrivalArmed = Math.abs(dest - pos) > 0.20
         springActive = true
         if (!swPhysics.running) swPhysics.start()
         if (withBloom) {
             bloomLens()
+            swSettleTimer.interval = 280
             swSettleTimer.restart()
         }
     }
@@ -95,11 +111,12 @@ AbstractButton {
         pos = checked ? 1.0 : 0.0
         targetPos = pos
         tailPos = pos
+        prevLeadPos = pos
         _ready = true
     }
 
     onCheckedChanged: {
-        if (!_ready) return
+        if (!_ready || _suppressExternalGlide) return
         if (!dragging) glideTo(checked ? 1.0 : 0.0, true)
     }
 
@@ -117,7 +134,7 @@ AbstractButton {
 
     Timer {
         id: swSettleTimer
-        interval: 260
+        interval: 280
         repeat: false
         onTriggered: if (!toggle.dragging && !toggle.pointerDown) toggle.settleLens()
     }
@@ -130,21 +147,40 @@ AbstractButton {
             var h = dt * 0.25
             for (var s = 0; s < 4; s++) {
                 if (toggle.springActive) {
-                    var fP = (toggle.targetPos - toggle.pos) * 280.0 - toggle.posVel * 29.5
+                    // Clean single-arrival position spring (zeta = 0.74 -> zero edge bounce)
+                    var fP = (toggle.targetPos - toggle.pos) * 195.0 - toggle.posVel * 20.8
+                    if (toggle.pos < 0.0 && toggle.posVel < 0.0) {
+                        fP -= toggle.posVel * 36.0
+                        toggle.breathVel -= Math.min(Math.abs(toggle.posVel), 6.0) * 0.50 * h
+                    } else if (toggle.pos > 1.0 && toggle.posVel > 0.0) {
+                        fP -= toggle.posVel * 36.0
+                        toggle.breathVel -= Math.min(Math.abs(toggle.posVel), 6.0) * 0.50 * h
+                    }
                     toggle.posVel += fP * h
                     toggle.pos += toggle.posVel * h
+                    if (toggle.arrivalArmed && Math.abs(toggle.targetPos - toggle.pos) < 0.08) {
+                        toggle.arrivalArmed = false
+                        toggle.breathVel -= 1.15
+                    }
                 }
-                var fT = (toggle.pos - toggle.tailPos) * 210.0 - toggle.tailVel * 24.6
+                // Lush two-mass jelly shape (tailPos zeta=0.45, breath zeta=0.34 -> ~520ms velvety settle!)
+                var fT = (toggle.pos - toggle.tailPos) * 135.0 - toggle.tailVel * 10.6
                 toggle.tailVel += fT * h
                 toggle.tailPos += toggle.tailVel * h
-                var fB = -toggle.breath * 150.0 - toggle.breathVel * 18.6
+                var fB = -toggle.breath * 108.0 - toggle.breathVel * 7.0
                 toggle.breathVel += fB * h
                 toggle.breath += toggle.breathVel * h
             }
+            var iv = (toggle.pos - toggle.prevLeadPos) / dt
+            var ov = toggle.leadVel
+            toggle.leadVel = toggle.leadVel * 0.60 + iv * 0.40
+            toggle.leadAccel = toggle.leadAccel * 0.68 + toggle.clampVal((toggle.leadVel - ov) / dt, -55.0, 55.0) * 0.32
+            toggle.prevLeadPos = toggle.pos
+
             var tb = toggle.clampVal(1.0 - Math.exp(-dt * 18.0), 0.0, 1.0)
             toggle.smoothEdgeTension += (toggle.edgeTension - toggle.smoothEdgeTension) * tb
-            if (toggle.springActive && Math.abs(toggle.targetPos - toggle.pos) < 0.001 && Math.abs(toggle.posVel) < 0.005) {
-                toggle.pos = toggle.targetPos; toggle.posVel = 0; toggle.springActive = false
+            if (toggle.springActive && Math.abs(toggle.targetPos - toggle.pos) < 0.0015 && Math.abs(toggle.posVel) < 0.008) {
+                toggle.pos = toggle.targetPos; toggle.posVel = 0; toggle.springActive = false; toggle.arrivalArmed = false
             }
             toggle.updateGeom()
             var settled = !toggle.springActive && !toggle.dragging &&
@@ -152,11 +188,13 @@ AbstractButton {
                 Math.abs(toggle.tailVel) < 0.004 &&
                 Math.abs(toggle.breath) < 0.0008 &&
                 Math.abs(toggle.breathVel) < 0.004 &&
+                Math.abs(toggle.leadVel) < 0.02 &&
                 Math.abs(toggle.edgeTension) < 0.001 &&
                 Math.abs(toggle.smoothEdgeTension) < 0.002
             if (settled) {
                 toggle.tailPos = toggle.pos; toggle.tailVel = 0; toggle.breath = 0; toggle.breathVel = 0
-                toggle.edgeTension = 0; toggle.smoothEdgeTension = 0; toggle.updateGeom()
+                toggle.leadVel = 0; toggle.leadAccel = 0; toggle.edgeTension = 0; toggle.smoothEdgeTension = 0
+                toggle.updateGeom()
                 swPhysics.stop()
             }
         }
@@ -202,7 +240,7 @@ AbstractButton {
             readonly property real baseH: toggle.restThumbH + 7.5 * popT
             readonly property real dropW: baseW * toggle.jellyScaleX
             readonly property real dropH: baseH * toggle.jellyScaleY
-            readonly property real centerX: toggle.pad + toggle.restThumbW * 0.5 + toggle.clampVal(toggle.pos, -0.25, 1.25) * toggle.travelW
+            readonly property real centerX: toggle.pad + toggle.restThumbW * 0.5 + toggle.clampVal(toggle.pos, -0.22, 1.22) * toggle.travelW
 
             x: centerX - width * 0.5
             y: (swTrackWrap.height - height) * 0.5
@@ -212,8 +250,8 @@ AbstractButton {
             // Resting crisp white pill
             Item {
                 anchors.centerIn: parent
-                width: toggle.restThumbW * (1.0 + (toggle.jellyScaleX - 1.0) * 0.6)
-                height: toggle.restThumbH * (1.0 + (toggle.jellyScaleY - 1.0) * 0.6)
+                width: toggle.restThumbW * (1.0 + (toggle.jellyScaleX - 1.0) * 0.78)
+                height: toggle.restThumbH * (1.0 + (toggle.jellyScaleY - 1.0) * 0.78)
                 visible: swThumbRoot.restAlpha > 0.01
                 opacity: swThumbRoot.restAlpha
                 Rectangle {
@@ -268,7 +306,8 @@ AbstractButton {
             toggle.pointerDown = true
             toggle.dragging = false
             toggle.pressStartX = mouse.x
-            toggle.breathVel -= 0.70
+            toggle.prevLeadPos = toggle.pos
+            toggle.breathVel -= 0.85
             if (!swPhysics.running) swPhysics.start()
             toggle.bloomLens()
         }
@@ -291,14 +330,21 @@ AbstractButton {
             toggle.pointerDown = false
             toggle.dragging = false
             toggle.edgeTension = 0.0
-            toggle.breathVel -= 0.90
             if (wasDragging) {
                 var wantOn = toggle.pos >= 0.5
+                toggle._suppressExternalGlide = true
                 if (wantOn !== toggle.checked) toggle.clicked()
+                toggle._suppressExternalGlide = false
+                if (Math.abs((wantOn ? 1.0 : 0.0) - toggle.pos) <= 0.20) {
+                    toggle.breathVel -= 1.10
+                }
                 toggle.glideTo(wantOn ? 1.0 : 0.0, false)
-                toggle.settleLens()
+                swSettleTimer.interval = 95
+                swSettleTimer.restart()
             } else {
+                toggle._suppressExternalGlide = true
                 toggle.clicked()
+                toggle._suppressExternalGlide = false
                 toggle.glideTo(toggle.checked ? 1.0 : 0.0, true)
             }
         }

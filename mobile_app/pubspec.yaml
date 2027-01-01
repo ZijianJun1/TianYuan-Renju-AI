@@ -1,7 +1,7 @@
 name: tianyuan_mobile
 description: "天元 · 国际连珠 AI Mobile — 原生 iOS 26 Liquid Glass 风格国际连珠与 12.6M 神经网络对弈"
 publish_to: 'none'
-version: 1.1.0+2
+version: 2.0.0+3
 
 environment:
   sdk: ^3.14.4

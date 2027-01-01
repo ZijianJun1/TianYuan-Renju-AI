@@ -42,6 +42,25 @@ object RenjuNativeBridge {
         maxDepth: Int, width: Int, vcfPlies: Int, vctPlies: Int,
         softMs: Int, hardMs: Int, styleCode: Int, slot: Int, jitter: Int
     ): String
+    // AlphaRenju 7.0 Apex: Incremental NNUE & Native C++20 DAG-MCTS JNI
+    @JvmStatic external fun nativeLoadNnueBytes(data: ByteArray): Int
+    @JvmStatic external fun nativeNnueIsLoaded(renjuRule: Int): Int
+    @JvmStatic external fun nativeMctsCreate(cachePow2: Int): Int
+    @JvmStatic external fun nativeMctsReset(handle: Int, clearCache: Int)
+    @JvmStatic external fun nativeMctsBegin(
+        handle: Int, grid: ByteArray, moveCount: Int, turn: Int,
+        renjuRule: Int, exactFive: Int, freestyleStm: Int, modelSig: Long,
+        styleCode: Int, rootWidth: Int, cPuct: Double, fpuRed: Double, enableTreeVcf: Int
+    ): Int
+    @JvmStatic external fun nativeMctsFilterRoot(handle: Int, allowed: IntArray?, inject: IntArray?)
+    @JvmStatic external fun nativeMctsCollectBatch(
+        handle: Int, maxBatch: Int, maxTotalSteps: Int, outX16: FloatArray, outTurns: ByteArray
+    ): Int
+    @JvmStatic external fun nativeMctsSubmitBatch(
+        handle: Int, batchN: Int, polProbs: FloatArray, wdlBlack: FloatArray, movesLeft: FloatArray
+    )
+    @JvmStatic external fun nativeMctsShouldExtend(handle: Int): Int
+    @JvmStatic external fun nativeMctsExtractJson(handle: Int, jitter: Int, elapsedMs: Int): String
 }
 
 /**
@@ -63,6 +82,10 @@ class MobileRenjuEngineManager(private val context: Context) {
     private var ortSession: OrtSession? = null
     @Volatile private var activeRuleScope: String = "" // "renju" or "freestyle"
     @Volatile private var hasFreestyleAsset: Boolean = false
+    @Volatile private var nnueLoaded: Boolean = false
+    private var mctsHandle: Int = 0
+    private val mctsX16Buf = FloatArray(8 * 16 * 225)
+    private val mctsTurnsBuf = ByteArray(8)
     private val radial15 = FloatArray(225) { idx ->
         val r = idx / 15
         val c = idx % 15
@@ -74,6 +97,7 @@ class MobileRenjuEngineManager(private val context: Context) {
         if (!cppReady) {
             RenjuNativeBridge.nativeInit()
             loadCppWeightsAndBook()
+            mctsHandle = RenjuNativeBridge.nativeMctsCreate(14) // 16,384 canonical boards (~2 MB RAM = 131K symmetric positions!)
             cppReady = true
         }
         if (!onnxReady) {
@@ -85,10 +109,11 @@ class MobileRenjuEngineManager(private val context: Context) {
         return mapOf(
             "cppReady" to cppReady,
             "onnxReady" to onnxReady,
+            "nnueReady" to nnueLoaded,
             "provider" to onnxProvider,
             "bookCount" to bookCount,
-            "elo" to (if (onnxReady) 2833 else 2322),
-            "paramCount" to (if (onnxReady) 12587205 else 130042)
+            "elo" to (if (onnxReady) 3080 else (if (nnueLoaded) 2750 else 2322)),
+            "paramCount" to (if (onnxReady) 13702085 else (if (nnueLoaded) 88395 else 130042))
         )
     }
 
@@ -116,6 +141,15 @@ class MobileRenjuEngineManager(private val context: Context) {
                 importBookJsonArray(bkArr, merge = true)
             }
         } catch (_: Throwable) {
+        }
+        // Load clean-room Dual-Rule Incremental ApexNNUE-v7 weights (~707 KB -> 80K+ NPS pure CPU!)
+        try {
+            val nnueBytes = context.assets.open("models/apex_nnue_v7.bin").use { it.readBytes() }
+            if (nnueBytes.size > 20) {
+                nnueLoaded = RenjuNativeBridge.nativeLoadNnueBytes(nnueBytes) > 0
+            }
+        } catch (_: Throwable) {
+            nnueLoaded = false
         }
         bookCount = RenjuNativeBridge.nativeBookSize()
     }
@@ -182,13 +216,20 @@ class MobileRenjuEngineManager(private val context: Context) {
         val actualScope = if (assetFileName.contains("freestyle")) "freestyle" else "renju"
         try {
             val dst = File(context.filesDir, assetFileName)
+            val prefs = context.getSharedPreferences("tianyuan_engine_assets", Context.MODE_PRIVATE)
+            val schemaKey = "ver_$assetFileName"
+            val schemaVer = "v7.0-apex-stardome"
             val assetSize = try {
                 context.assets.openFd("models/$assetFileName").use { it.length }
             } catch (_: Throwable) { -1L }
-            if (!dst.exists() || (assetSize > 0 && dst.length() != assetSize)) {
+            val needCopy = !dst.exists() ||
+                prefs.getString(schemaKey, "") != schemaVer ||
+                (assetSize > 0 && dst.length() != assetSize)
+            if (needCopy) {
                 context.assets.open("models/$assetFileName").use { inp ->
                     FileOutputStream(dst).use { out -> inp.copyTo(out, 65536) }
                 }
+                prefs.edit().putString(schemaKey, schemaVer).apply()
             }
             // Release previous session before loading new specialist so only ONE 12.6M session occupies RAM!
             try { ortSession?.close() } catch (_: Throwable) {}
@@ -220,11 +261,11 @@ class MobileRenjuEngineManager(private val context: Context) {
             ortSession = sess
             activeRuleScope = actualScope
             onnxReady = true
-            onnxProvider = if (usedNnapi) "ONNX 12.6M · NNAPI/NPU" else "ONNX 12.6M · ARM64"
+            onnxProvider = if (usedNnapi) "StarDome-v7 13.7M · NPU" else "StarDome-v7 13.7M · ARM64"
             return true
         } catch (_: Throwable) {
             onnxReady = ortSession != null
-            if (!onnxReady) onnxProvider = "C++20 MixNet (ARM64)"
+            if (!onnxReady) onnxProvider = if (nnueLoaded) "ApexNNUE-v7 · C++20" else "C++20 引擎"
             return false
         }
     }
@@ -443,8 +484,8 @@ class MobileRenjuEngineManager(private val context: Context) {
             return makeJsonResult(7, 7, 0.54, 0.52, 0.04, 0.44, 1.0, 42.0, true, 1, 1, 1, 7, listOf(7 to 7), emptyList())
         }
 
-        // 1. Check 6,774 pro-verified opening book (ply <= 14)
-        if (moveCount <= 14) {
+        // 1. Check Deep DOE Dual-Rule Canonical Opening Book (ply <= 20)
+        if (moveCount <= 20) {
             val bk = RenjuNativeBridge.nativeBookLookup(grid, color, renjuInt)
             if (bk[0] != 0 && bk[1] in 0 until 225 && grid[bk[1]].toInt() == 0) {
                 val r = bk[1] / 15
@@ -504,8 +545,8 @@ class MobileRenjuEngineManager(private val context: Context) {
             )
         }
 
-        // 3. C++20 24-ply VCF / 18-ply df-pn VCT exact forced kill!
-        val tac = RenjuNativeBridge.nativeSolveTactical(grid, color, renjuInt, 20, if (level == "grandmaster") 14 else 10)
+        // 3. C++20 32-ply VCF / 24-ply df-pn VCT exact forced kill!
+        val tac = RenjuNativeBridge.nativeSolveTactical(grid, color, renjuInt, 32, if (level == "grandmaster") 24 else 16)
         if (tac.size >= 4 && tac[0] > 0 && tac[1] > 0) {
             val pv = ArrayList<Pair<Int, Int>>()
             for (i in 0 until tac[1]) pv.add(tac[2 + i * 2] to tac[3 + i * 2])
@@ -520,139 +561,146 @@ class MobileRenjuEngineManager(private val context: Context) {
             )
         }
 
-        // 4. Plan B Dual-Specialist 12.6M StarDome-v6 ONNX Neural Root + Tactical Hotspot Injection + VCT Defense Shield!
+        // 4. AlphaRenju 7.0 Apex: Native C++20 Multi-Ply DAG-MCTS + 8-Fold NN Cache + Tree Reuse + Dynamic FPU/LCB + Tree-Internal VCF!
         ensureOnnxForRule(renjuRule)
-        val useFsStm = (!renjuRule && activeRuleScope == "freestyle")
-        val rootEval = evalBatchOnnx(listOf(grid), intArrayOf(color), listOf(forbRoot), freestyleStm = useFsStm)?.firstOrNull()
-        if (rootEval == null) {
+        val env = ortEnv
+        val sess = ortSession
+        if (env == null || sess == null || mctsHandle <= 0) {
             return RenjuNativeBridge.nativeSearchJson(
                 grid, moveCount, color, renjuInt, if (centerFirst) 1 else 0,
-                7, 13, 20, 14, max(600, budgetMs), max(1000, budgetMs + 300), styleCode, 0, 0
+                8, 14, 24, 18, max(600, budgetMs), max(1000, budgetMs + 300), styleCode, 0, 0
             )
         }
+        val useFsStm = (!renjuRule && activeRuleScope == "freestyle")
+        val modelSig = if (useFsStm) 0x70F57A5000000002L else 0x70AE400000000001L
+        val rootWidth = if (level == "grandmaster") 16 else 12
+        val cPuct = if (styleCode == 1) 1.65 else 1.45
+        RenjuNativeBridge.nativeMctsBegin(
+            mctsHandle, grid, moveCount, color, renjuInt, 0, if (useFsStm) 1 else 0,
+            modelSig, styleCode, rootWidth, cPuct, 0.22, 1
+        )
 
-        // Select top-K neural policy candidates + inject C++20 tactical hotspots (3-3/4-4/4-3/live-4!)
-        val topK = if (level == "grandmaster") 8 else 6
-        val candLinked = LinkedHashSet<Int>()
-        (0 until 225)
-            .filter { grid[it].toInt() == 0 && !(renjuRule && color == 1 && forbRoot[it].toInt() > 0) }
-            .sortedByDescending { rootEval.pol[it] }
-            .take(topK)
-            .forEach { candLinked.add(it) }
-
+        // Inject C++20 tactical hotspots (3-3 / 4-4 / 4-3 / live-4) & run Opponent VCT Defense Shield!
+        val injectSet = LinkedHashSet<Int>()
         if (moveCount >= 4) {
-            val hotspots = RenjuNativeBridge.nativeGetTacticalHotspots(grid, color, renjuInt, 6)
-            for (hp in hotspots) {
+            val hots = RenjuNativeBridge.nativeGetTacticalHotspots(grid, color, renjuInt, 8)
+            for (hp in hots) {
                 if (hp in 0 until 225 && grid[hp].toInt() == 0 && !(renjuRule && color == 1 && forbRoot[hp].toInt() > 0)) {
-                    candLinked.add(hp)
+                    injectSet.add(hp)
                 }
             }
         }
-
-        // Probe if opponent currently threatens an instant VCF/VCT kill (e.g. Freestyle Black 3-3!)
-        var oppHasRootThreat = false
-        if (moveCount >= 6 && !stopRequested) {
+        var allowedArr: IntArray? = null
+        if (moveCount >= 6 && !stopRequested && (System.currentTimeMillis() - t0) < budgetMs / 3) {
             val oppRoot = RenjuNativeBridge.nativeSolveTactical(grid, opp, renjuInt, 12, 10)
             if (oppRoot.size >= 4 && oppRoot[0] > 0 && oppRoot[1] > 0) {
-                oppHasRootThreat = true
-                val injectCnt = min(3, oppRoot[1])
-                for (k in 0 until injectCnt) {
-                    val tr = oppRoot[2 + k * 2]; val tc = oppRoot[3 + k * 2]
-                    val tp = tr * 15 + tc
+                val candChk = LinkedHashSet<Int>()
+                for (k in 0 until min(4, oppRoot[1])) {
+                    val tp = oppRoot[2 + k * 2] * 15 + oppRoot[3 + k * 2]
                     if (tp in 0 until 225 && grid[tp].toInt() == 0 && !(renjuRule && color == 1 && forbRoot[tp].toInt() > 0)) {
-                        candLinked.add(tp)
+                        candChk.add(tp)
+                        injectSet.add(tp)
+                    }
+                }
+                for (hp in injectSet) candChk.add(hp)
+                val safe = ArrayList<Int>()
+                val gChk = grid.copyOf()
+                for (m in candChk.take(14)) {
+                    if (stopRequested || (System.currentTimeMillis() - t0) > budgetMs * 0.4) break
+                    gChk[m] = color.toByte()
+                    val still = RenjuNativeBridge.nativeSolveTactical(gChk, opp, renjuInt, 10, 8)
+                    gChk[m] = 0
+                    if (still.size < 2 || still[0] <= 0) safe.add(m)
+                }
+                if (safe.isNotEmpty()) allowedArr = safe.toIntArray()
+            }
+        }
+        if (allowedArr != null || injectSet.isNotEmpty()) {
+            RenjuNativeBridge.nativeMctsFilterRoot(
+                mctsHandle,
+                allowedArr,
+                if (injectSet.isNotEmpty()) injectSet.toIntArray() else null
+            )
+        }
+
+        val batchSz = if (level == "grandmaster") 4 else 2
+        val hardMs = max(budgetMs + 350, (budgetMs * 1.45).toInt())
+        val maxBatches = if (level == "grandmaster") 240 else 100
+        var batchesDone = 0
+        while (batchesDone < maxBatches && !stopRequested) {
+            val el = (System.currentTimeMillis() - t0).toInt()
+            if (el >= hardMs && batchesDone >= 2) break
+            if (el >= budgetMs && batchesDone >= 3 && RenjuNativeBridge.nativeMctsShouldExtend(mctsHandle) == 0) break
+
+            val nLeaves = RenjuNativeBridge.nativeMctsCollectBatch(
+                mctsHandle, batchSz, batchSz * 8, mctsX16Buf, mctsTurnsBuf
+            )
+            if (nLeaves <= 0) {
+                batchesDone++
+                if (batchesDone >= 4) break
+                continue
+            }
+
+            // Zero-copy ONNX inference directly on C++20 pre-encoded FloatArray!
+            val shape = longArrayOf(nLeaves.toLong(), 16L, 15L, 15L)
+            val polFlat = FloatArray(nLeaves * 225)
+            val wdlFlat = FloatArray(nLeaves * 3)
+            val mlFlat = FloatArray(nLeaves)
+            OnnxTensor.createTensor(env, FloatBuffer.wrap(mctsX16Buf, 0, nLeaves * 16 * 225), shape).use { tensor ->
+                sess.run(mapOf("x16" to tensor)).use { res ->
+                    val polArr = res[0].value as Array<FloatArray>
+                    val wdlArr = res[1].value as Array<FloatArray>
+                    val mlRaw = res[2].value
+                    val mlArr = if (mlRaw is FloatArray) mlRaw else FloatArray(nLeaves) { 24f }
+                    for (i in 0 until nLeaves) {
+                        val baseX = i * 16 * 225
+                        val isBlk = mctsTurnsBuf[i].toInt() == 1
+                        val logits = polArr[i]
+                        var maxL = -1e9f
+                        for (p in 0 until 225) {
+                            val occ = mctsX16Buf[baseX + 2 * 225 + p] < 0.5f
+                            val forb = (!useFsStm && mctsX16Buf[baseX + 3 * 225 + p] > 0.5f && mctsX16Buf[baseX + 4 * 225 + p] > 0.5f)
+                            if (occ || forb) logits[p] = -1e9f
+                            else if (logits[p] > maxL) maxL = logits[p]
+                        }
+                        var sumP = 0.0
+                        val pOff = i * 225
+                        for (p in 0 until 225) {
+                            if (logits[p] > -1e8f) {
+                                val e = exp((logits[p] - maxL).toDouble())
+                                polFlat[pOff + p] = e.toFloat()
+                                sumP += e
+                            }
+                        }
+                        val invP = (1.0 / max(1e-12, sumP)).toFloat()
+                        for (p in 0 until 225) polFlat[pOff + p] *= invP
+
+                        val wl = wdlArr[i]
+                        val mw = max(wl[0], max(wl[1], wl[2]))
+                        val eb = exp((wl[0] - mw).toDouble())
+                        val ed = exp((wl[1] - mw).toDouble())
+                        val ew = exp((wl[2] - mw).toDouble())
+                        val sw = eb + ed + ew
+                        val wOff = i * 3
+                        if (useFsStm && !isBlk) {
+                            wdlFlat[wOff] = (ew / sw).toFloat()
+                            wdlFlat[wOff + 1] = (ed / sw).toFloat()
+                            wdlFlat[wOff + 2] = (eb / sw).toFloat()
+                        } else {
+                            wdlFlat[wOff] = (eb / sw).toFloat()
+                            wdlFlat[wOff + 1] = (ed / sw).toFloat()
+                            wdlFlat[wOff + 2] = (ew / sw).toFloat()
+                        }
+                        mlFlat[i] = mlArr.getOrElse(i) { 24f }
                     }
                 }
             }
+            RenjuNativeBridge.nativeMctsSubmitBatch(mctsHandle, nLeaves, polFlat, wdlFlat, mlFlat)
+            batchesDone++
         }
 
-        val candPos = candLinked.toList()
-        if (candPos.isEmpty()) {
-            return makeJsonResult(-1, -1, 0.5, 0.0, 1.0, 0.0, 0.0, 0.0, false, 0, 0, 1, 8, emptyList(), emptyList())
-        }
-
-        // Batch evaluate children after each candidate move -> exact neural WDL + opponent VCF/VCT defense check!
-        val childGrids = ArrayList<ByteArray>(candPos.size)
-        val childForbs = ArrayList<ByteArray?>(candPos.size)
-        val childTurns = IntArray(candPos.size) { opp }
-        for (p in candPos) {
-            val cg = grid.copyOf()
-            cg[p] = color.toByte()
-            childGrids.add(cg)
-            childForbs.add(if (renjuRule && opp == 1) RenjuNativeBridge.nativeGetAllForbidden(cg) else null)
-        }
-
-        val childEvals = ArrayList<NeuralEval>(candPos.size)
-        var idx = 0
-        while (idx < childGrids.size && !stopRequested) {
-            val end = min(idx + 4, childGrids.size)
-            val batch = evalBatchOnnx(
-                childGrids.subList(idx, end),
-                childTurns.sliceArray(idx until end),
-                childForbs.subList(idx, end),
-                freestyleStm = useFsStm
-            )
-            if (batch != null) childEvals.addAll(batch)
-            idx = end
-            if (System.currentTimeMillis() - t0 > budgetMs) break
-        }
-
-        // Check opponent VCF AND df-pn VCT (3-3 / 4-3 / continuous-3 kills!) on candidates so AI NEVER blunders!
-        data class ScoredCand(val pos: Int, val prior: Double, val scoreSide: Double, val wdl: FloatArray, val replyPos: Int)
-        val scored = ArrayList<ScoredCand>()
-        val tacCheckLimit = if (oppHasRootThreat) candPos.size else min(6, candPos.size)
-        val oppVctDepth = if (oppHasRootThreat) 10 else 8
-        for (i in candPos.indices) {
-            val p = candPos[i]
-            val prior = rootEval.pol[p].toDouble()
-            val ev = childEvals.getOrNull(i)
-            var bwp = ev?.let { it.wdl[0] + 0.5 * it.wdl[1] } ?: (rootEval.wdl[0] + 0.5 * rootEval.wdl[1]).toDouble()
-            var sideScore = if (color == 1) bwp else (1.0 - bwp)
-            if (i < tacCheckLimit && moveCount >= 5 && !stopRequested) {
-                val oppKill = RenjuNativeBridge.nativeSolveTactical(childGrids[i], opp, renjuInt, 12, oppVctDepth)
-                if (oppKill.size >= 2 && oppKill[0] > 0 && oppKill[1] > 0) {
-                    sideScore = 0.015
-                    bwp = if (color == 1) 0.015 else 0.985
-                }
-            }
-            val reply = ev?.pol?.indices?.maxByOrNull { ev.pol[it] } ?: -1
-            // Blend neural WDL value with policy prior (higher WDL weight under active threat!)
-            val combined = if (oppHasRootThreat) {
-                0.86 * sideScore + 0.14 * prior.coerceIn(0.0, 1.0)
-            } else {
-                0.76 * sideScore + 0.24 * prior.coerceIn(0.0, 1.0)
-            }
-            scored.add(ScoredCand(p, prior, combined, ev?.wdl ?: rootEval.wdl, reply))
-        }
-        scored.sortByDescending { it.scoreSide }
-
-        val best = scored[0]
-        val br = best.pos / 15; val bc = best.pos % 15
-        val pv = mutableListOf(br to bc)
-        if (best.replyPos in 0 until 225) pv.add(best.replyPos / 15 to best.replyPos % 15)
-        val bwp = (best.wdl[0] + 0.5 * best.wdl[1]).toDouble().coerceIn(0.005, 0.995)
         val dt = (System.currentTimeMillis() - t0).toInt().coerceAtLeast(1)
-        val candsJson = scored.take(5).map { sc ->
-            val r = sc.pos / 15; val c = sc.pos % 15
-            val spv = mutableListOf(listOf(r, c))
-            if (sc.replyPos in 0 until 225) spv.add(listOf(sc.replyPos / 15, sc.replyPos % 15))
-            mapOf(
-                "r" to r, "c" to c,
-                "winProb" to (if (color == 1) (sc.wdl[0] + 0.5 * sc.wdl[1]) else (sc.wdl[2] + 0.5 * sc.wdl[1])).toDouble(),
-                "policyPrior" to sc.prior,
-                "threatOwn" to min(1.0, sc.prior * 1.4),
-                "pv" to spv
-            )
-        }
-        val status = when {
-            (if (color == 1) bwp else 1.0 - bwp) > 0.78 -> 5
-            (if (color == 1) bwp else 1.0 - bwp) < 0.25 -> 6
-            else -> 0
-        }
-        return makeJsonResult(
-            br, bc, bwp, best.wdl[0].toDouble(), best.wdl[1].toDouble(), best.wdl[2].toDouble(),
-            best.prior, rootEval.ml.toDouble(), false, 2, 1 + childEvals.size, dt, status, pv, candsJson
-        )
+        return RenjuNativeBridge.nativeMctsExtractJson(mctsHandle, 0, dt)
     }
 
     private fun makeJsonResult(

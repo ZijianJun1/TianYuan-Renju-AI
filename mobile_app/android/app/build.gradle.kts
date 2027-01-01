@@ -74,6 +74,10 @@ android {
             excludes += listOf("lib/armeabi-v7a/**", "lib/x86/**", "lib/x86_64/**")
         }
     }
+
+    androidResources {
+        noCompress += listOf("onnx", "bin")
+    }
 }
 
 kotlin {

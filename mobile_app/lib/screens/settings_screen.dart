@@ -226,12 +226,12 @@ class SettingsScreen extends StatelessWidget {
                     HoshiGroupRow(
                       pal: pal,
                       title: '神经网络架构',
-                      value: 'StarDome-v6 12.6M',
+                      value: 'StarDome-v7 13.7M',
                     ),
                     HoshiGroupRow(
                       pal: pal,
                       title: '规则与杀棋内核',
-                      value: 'C++20 · RIF 9.3',
+                      value: 'C++20 DAG-MCTS · 40层 df-pn',
                     ),
                     HoshiGroupRow(
                       pal: pal,
@@ -241,7 +241,7 @@ class SettingsScreen extends StatelessWidget {
                     HoshiGroupRow(
                       pal: pal,
                       title: '版本号',
-                      value: 'v1.1.0',
+                      value: 'v2.0.0',
                     ),
                   ],
                 ),

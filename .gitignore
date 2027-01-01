@@ -59,6 +59,8 @@ src/assets/fonts/*.ttc
 models/*
 !models/README.md
 !models/alpharenju_v4_pretrained.json
+!models/apex_nnue_v7.bin
+!models/mobile_opening_book.json
 !models/pro_classics_300.json
 !models/golden_anchor_v4.bin.z
 

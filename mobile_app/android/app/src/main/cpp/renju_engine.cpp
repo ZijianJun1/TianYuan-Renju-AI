@@ -989,7 +989,7 @@ struct SearchLimits {
     }
 };
 
-int find_immediate_fives(int8_t* grid, int color, bool renju_rule, int out_pos[2]) {
+int find_immediate_fives(int8_t* grid, int color, bool renju_rule, int out_pos[2], bool exact_five_only = false) {
     int found = 0;
     for (int r = 0; r < N && found < 2; ++r) {
         for (int c = 0; c < N && found < 2; ++c) {
@@ -1004,7 +1004,7 @@ int find_immediate_fives(int8_t* grid, int color, bool renju_rule, int out_pos[2
             if (!adj) continue;
             if (renju_rule && color == BLACK && get_forbidden_type_impl(grid, r, c, 0) > 0) continue;
             grid[pos] = static_cast<int8_t>(color);
-            bool win = is_winning_move_placed(grid, r, c, color, renju_rule);
+            bool win = is_winning_move_placed(grid, r, c, color, renju_rule, exact_five_only);
             grid[pos] = EMPTY;
             if (win) out_pos[found++] = pos;
         }
@@ -1012,7 +1012,7 @@ int find_immediate_fives(int8_t* grid, int color, bool renju_rule, int out_pos[2
     return found;
 }
 
-bool move_creates_four(int8_t* grid, int r, int c, int attacker, bool renju_rule) {
+bool move_creates_four(int8_t* grid, int r, int c, int attacker, bool renju_rule, bool exact_five_only = false) {
     int pos = r * N + c;
     grid[pos] = static_cast<int8_t>(attacker);
     bool creates4 = false;
@@ -1029,7 +1029,17 @@ bool move_creates_four(int8_t* grid, int r, int c, int attacker, bool renju_rule
                     int v = grid[nr * N + nc];
                     if (v == attacker) cc++; else if (v == EMPTY) ec++; else { cc = -9; break; }
                 }
-                if (cc == 4 && ec == 1) { creates4 = true; break; }
+                if (cc == 4 && ec == 1) {
+                    if (exact_five_only) {
+                        int br = r + dr * (start - 1), bc = c + dc * (start - 1);
+                        int ar = r + dr * (start + 5), ac = c + dc * (start + 5);
+                        bool ext_b = in_bounds(br, bc) && grid[br * N + bc] == attacker;
+                        bool ext_a = in_bounds(ar, ac) && grid[ar * N + ac] == attacker;
+                        if (ext_b || ext_a) continue;
+                    }
+                    creates4 = true;
+                    break;
+                }
             }
         }
     }
@@ -1037,11 +1047,11 @@ bool move_creates_four(int8_t* grid, int r, int c, int attacker, bool renju_rule
     return creates4;
 }
 
-bool solve_vcf(int8_t* grid, int attacker, bool renju_rule, int plies_left, SearchLimits& lim, std::vector<int>* pv_out) {
+bool solve_vcf(int8_t* grid, int attacker, bool renju_rule, int plies_left, SearchLimits& lim, std::vector<int>* pv_out, bool exact_five_only = false) {
     lim.nodes++;
     if (plies_left <= 0 || lim.check_stop()) return false;
     int atk_fives[2];
-    if (find_immediate_fives(grid, attacker, renju_rule, atk_fives) > 0) {
+    if (find_immediate_fives(grid, attacker, renju_rule, atk_fives, exact_five_only) > 0) {
         if (pv_out) pv_out->push_back(atk_fives[0]);
         return true;
     }
@@ -1049,14 +1059,14 @@ bool solve_vcf(int8_t* grid, int attacker, bool renju_rule, int plies_left, Sear
 
     const int defender = opp_color(attacker);
     int def_fives[2];
-    int def_cnt = find_immediate_fives(grid, defender, renju_rule, def_fives);
+    int def_cnt = find_immediate_fives(grid, defender, renju_rule, def_fives, exact_five_only);
     if (def_cnt >= 2) return false;
 
     int four_moves[64], four_cnt = 0;
     if (def_cnt == 1) {
         int dp = def_fives[0];
         if (!(renju_rule && attacker == BLACK && get_forbidden_type_impl(grid, dp / N, dp % N, 0) > 0)) {
-            if (move_creates_four(grid, dp / N, dp % N, attacker, renju_rule)) four_moves[four_cnt++] = dp;
+            if (move_creates_four(grid, dp / N, dp % N, attacker, renju_rule, exact_five_only)) four_moves[four_cnt++] = dp;
         }
     } else {
         for (int r = 0; r < N; ++r) {
@@ -1073,7 +1083,7 @@ bool solve_vcf(int8_t* grid, int attacker, bool renju_rule, int plies_left, Sear
                 }
                 if (!near) continue;
                 if (renju_rule && attacker == BLACK && get_forbidden_type_impl(grid, r, c, 0) > 0) continue;
-                if (move_creates_four(grid, r, c, attacker, renju_rule) && four_cnt < 64) four_moves[four_cnt++] = pos;
+                if (move_creates_four(grid, r, c, attacker, renju_rule, exact_five_only) && four_cnt < 64) four_moves[four_cnt++] = pos;
             }
         }
     }
@@ -1082,7 +1092,7 @@ bool solve_vcf(int8_t* grid, int attacker, bool renju_rule, int plies_left, Sear
         int atk_pos = four_moves[i];
         grid[atk_pos] = static_cast<int8_t>(attacker);
         int win_sq[2];
-        int win_cnt = find_immediate_fives(grid, attacker, renju_rule, win_sq);
+        int win_cnt = find_immediate_fives(grid, attacker, renju_rule, win_sq, exact_five_only);
         if (win_cnt >= 2) {
             grid[atk_pos] = EMPTY;
             if (pv_out) { pv_out->push_back(atk_pos); pv_out->push_back(win_sq[0]); }
@@ -1096,9 +1106,9 @@ bool solve_vcf(int8_t* grid, int attacker, bool renju_rule, int plies_left, Sear
                 return true;
             }
             grid[blk] = static_cast<int8_t>(defender);
-            if (!is_winning_move_placed(grid, blk / N, blk % N, defender, renju_rule)) {
+            if (!is_winning_move_placed(grid, blk / N, blk % N, defender, renju_rule, exact_five_only)) {
                 std::vector<int> sub_pv;
-                if (solve_vcf(grid, attacker, renju_rule, plies_left - 2, lim, pv_out ? &sub_pv : nullptr)) {
+                if (solve_vcf(grid, attacker, renju_rule, plies_left - 2, lim, pv_out ? &sub_pv : nullptr, exact_five_only)) {
                     grid[blk] = EMPTY; grid[atk_pos] = EMPTY;
                     if (pv_out) {
                         pv_out->push_back(atk_pos); pv_out->push_back(blk);
@@ -1180,7 +1190,7 @@ struct DfpnEntry {
 };
 
 struct DfpnTT {
-    static constexpr size_t SIZE = 1 << 17; // 131,072 entries per thread (~3 MB)
+    static constexpr size_t SIZE = 1 << 19; // 524,288 entries per thread (~12 MB -> deep 36..40-ply VCT!)
     static constexpr size_t MASK = SIZE - 1;
     std::vector<DfpnEntry> table;
     uint8_t gen = 1;
@@ -1212,7 +1222,7 @@ struct DfpnThreatMove {
     int defs[4]{};
 };
 
-int generate_dfpn_or_threats(int8_t* grid, int attacker, bool renju, int plies_left, DfpnThreatMove out[24]) {
+int generate_dfpn_or_threats(int8_t* grid, int attacker, bool renju, int plies_left, DfpnThreatMove out[24], bool exact5 = false) {
     int cnt = 0;
     // Scan nearby empty cells; prioritize fours first, then open-threes
     DfpnThreatMove threes[24];
@@ -1232,7 +1242,7 @@ int generate_dfpn_or_threats(int8_t* grid, int attacker, bool renju, int plies_l
             if (!near) continue;
             if (renju && attacker == BLACK && get_forbidden_type_impl(grid, r, c, 0) > 0) continue;
 
-            if (move_creates_four(grid, r, c, attacker, renju)) {
+            if (move_creates_four(grid, r, c, attacker, renju, exact5)) {
                 if (cnt < 24) out[cnt++] = {pos, true, 0, {}};
             } else if (plies_left >= 3 && t_cnt < 14) {
                 grid[pos] = static_cast<int8_t>(attacker);
@@ -1254,7 +1264,7 @@ void dfpn_mid(
     int8_t* grid, uint64_t hash, int attacker, bool renju,
     bool is_or, int plies_left, int last_threat_pos, bool last_was_four,
     const int* last_open3_defs, int last_open3_cnt,
-    uint32_t th_pn, uint32_t th_dn, SearchLimits& lim
+    uint32_t th_pn, uint32_t th_dn, SearchLimits& lim, bool exact5 = false
 ) {
     lim.nodes++;
     uint64_t tkey = tls_dfpn_tt.make_key(hash, plies_left, is_or);
@@ -1268,7 +1278,7 @@ void dfpn_mid(
     if (is_or) {
         // OR node: Attacker's turn
         int atk_fives[2];
-        if (find_immediate_fives(grid, attacker, renju, atk_fives) > 0) {
+        if (find_immediate_fives(grid, attacker, renju, atk_fives, exact5) > 0) {
             tls_dfpn_tt.store(tkey, 0, DFPN_INF, static_cast<int16_t>(atk_fives[0]));
             return;
         }
@@ -1277,7 +1287,7 @@ void dfpn_mid(
             return;
         }
         int def_fives[2];
-        int def_cnt = find_immediate_fives(grid, defender, renju, def_fives);
+        int def_cnt = find_immediate_fives(grid, defender, renju, def_fives, exact5);
         if (def_cnt >= 2) {
             tls_dfpn_tt.store(tkey, DFPN_INF, 0, -1);
             return;
@@ -1289,7 +1299,7 @@ void dfpn_mid(
             // Must block defender's immediate five AND simultaneously make a four/threat!
             int dp = def_fives[0];
             if (!(renju && attacker == BLACK && get_forbidden_type_impl(grid, dp / N, dp % N, 0) > 0)) {
-                if (move_creates_four(grid, dp / N, dp % N, attacker, renju)) {
+                if (move_creates_four(grid, dp / N, dp % N, attacker, renju, exact5)) {
                     moves[mcnt++] = {dp, true, 0, {}};
                 } else if (plies_left >= 3) {
                     grid[dp] = static_cast<int8_t>(attacker);
@@ -1303,7 +1313,7 @@ void dfpn_mid(
                 }
             }
         } else {
-            mcnt = generate_dfpn_or_threats(grid, attacker, renju, plies_left, moves);
+            mcnt = generate_dfpn_or_threats(grid, attacker, renju, plies_left, moves, exact5);
         }
 
         if (mcnt == 0) {
@@ -1340,19 +1350,19 @@ void dfpn_mid(
             uint32_t next_th_pn = std::min(th_pn, sat_add(second_pn, 1U));
             uint32_t next_th_dn = sat_add(th_dn - sum_dn, cdn);
             grid[bm.pos] = static_cast<int8_t>(attacker);
-            dfpn_mid(grid, ch, attacker, renju, false, plies_left - 1, bm.pos, bm.is_four, bm.defs, bm.def_cnt, next_th_pn, next_th_dn, lim);
+            dfpn_mid(grid, ch, attacker, renju, false, plies_left - 1, bm.pos, bm.is_four, bm.defs, bm.def_cnt, next_th_pn, next_th_dn, lim, exact5);
             grid[bm.pos] = EMPTY;
         }
     } else {
         // AND node: Defender's turn after attacker played last_threat_pos
         int atk_fives[2];
-        int af_cnt = find_immediate_fives(grid, attacker, renju, atk_fives);
+        int af_cnt = find_immediate_fives(grid, attacker, renju, atk_fives, exact5);
         if (af_cnt >= 2) {
             tls_dfpn_tt.store(tkey, 0, DFPN_INF, -1);
             return;
         }
         int def_fives[2];
-        if (find_immediate_fives(grid, defender, renju, def_fives) > 0) {
+        if (find_immediate_fives(grid, defender, renju, def_fives, exact5) > 0) {
             tls_dfpn_tt.store(tkey, DFPN_INF, 0, static_cast<int16_t>(def_fives[0]));
             return;
         }
@@ -1372,8 +1382,8 @@ void dfpn_mid(
             replies[rcnt++] = blk;
         } else {
             // Attacker made a live-3: first check if defender has fast counter-VCF!
-            SearchLimits dlim; dlim.max_nodes = 900; dlim.deadline = lim.deadline; dlim.has_deadline = lim.has_deadline; dlim.use_train_stop = lim.use_train_stop;
-            if (solve_vcf(grid, defender, renju, 6, dlim, nullptr)) {
+            SearchLimits dlim; dlim.max_nodes = 1200; dlim.deadline = lim.deadline; dlim.has_deadline = lim.has_deadline; dlim.use_train_stop = lim.use_train_stop;
+            if (solve_vcf(grid, defender, renju, 10, dlim, nullptr, exact5)) {
                 tls_dfpn_tt.store(tkey, DFPN_INF, 0, -1);
                 return;
             }
@@ -1401,7 +1411,7 @@ void dfpn_mid(
                     }
                     if (!near) continue;
                     if (renju && defender == BLACK && get_forbidden_type_impl(grid, r, c, 0) > 0) continue;
-                    if (move_creates_four(grid, r, c, defender, renju)) replies[rcnt++] = dp;
+                    if (move_creates_four(grid, r, c, defender, renju, exact5)) replies[rcnt++] = dp;
                 }
             }
         }
@@ -1436,20 +1446,20 @@ void dfpn_mid(
             uint32_t next_th_pn = sat_add(th_pn - sum_pn, cpn);
             uint32_t next_th_dn = std::min(th_dn, sat_add(second_dn, 1U));
             grid[bp] = static_cast<int8_t>(defender);
-            dfpn_mid(grid, ch, attacker, renju, true, plies_left - 1, last_threat_pos, false, nullptr, 0, next_th_pn, next_th_dn, lim);
+            dfpn_mid(grid, ch, attacker, renju, true, plies_left - 1, last_threat_pos, false, nullptr, 0, next_th_pn, next_th_dn, lim, exact5);
             grid[bp] = EMPTY;
         }
     }
 }
 
-bool solve_dfpn_vct(int8_t* grid, int attacker, bool renju_rule, int max_plies, SearchLimits& lim, std::vector<int>* pv_out) {
-    // 1. Check fast VCF first (shortest guaranteed mate)
-    if (solve_vcf(grid, attacker, renju_rule, std::min(max_plies, 16), lim, pv_out)) return true;
+bool solve_dfpn_vct(int8_t* grid, int attacker, bool renju_rule, int max_plies, SearchLimits& lim, std::vector<int>* pv_out, bool exact_five_only = false) {
+    // 1. Check fast VCF first (shortest guaranteed mate, up to 24 plies!)
+    if (solve_vcf(grid, attacker, renju_rule, std::min(max_plies, 24), lim, pv_out, exact_five_only)) return true;
     if (max_plies < 4 || lim.check_stop()) return false;
 
     tls_dfpn_tt.clear();
-    uint64_t root_h = compute_board_hash_full(grid, attacker, renju_rule);
-    dfpn_mid(grid, root_h, attacker, renju_rule, true, max_plies, -1, false, nullptr, 0, DFPN_INF, DFPN_INF, lim);
+    uint64_t root_h = compute_board_hash_full(grid, attacker, renju_rule) ^ (exact_five_only ? 0xA5A55A5AF0F00F0FULL : 0ULL);
+    dfpn_mid(grid, root_h, attacker, renju_rule, true, max_plies, -1, false, nullptr, 0, DFPN_INF, DFPN_INF, lim, exact_five_only);
 
     uint64_t rkey = tls_dfpn_tt.make_key(root_h, max_plies, true);
     uint32_t pn = 1, dn = 1;
@@ -1470,7 +1480,7 @@ bool solve_dfpn_vct(int8_t* grid, int attacker, bool renju_rule, int max_plies, 
             pv_out->push_back(mv);
             int col = is_or ? attacker : defender;
             temp[mv] = static_cast<int8_t>(col);
-            if (is_winning_move_placed(temp, mv / N, mv % N, col, renju_rule)) break;
+            if (is_winning_move_placed(temp, mv / N, mv % N, col, renju_rule, exact_five_only)) break;
             h ^= g_zobrist[mv][col] ^ g_zobrist_turn;
             is_or = !is_or;
             pl--;
@@ -1478,6 +1488,8 @@ bool solve_dfpn_vct(int8_t* grid, int attacker, bool renju_rule, int max_plies, 
     }
     return true;
 }
+
+#include "apex_mcts.inl"
 
 // ============================================================================
 // Proactive Policy-Guided PVS + LMR + RFP + Initiative (先手权) + Contempt
@@ -2313,6 +2325,8 @@ void ensure_initialized() {
     g_initialized.store(true, std::memory_order_release);
 }
 
+#include "apex_nnue.inl"
+
 } // anonymous namespace
 
 // ============================================================================
@@ -2711,14 +2725,18 @@ RENJU_API void renju_book_record(const int8_t* grid, int32_t turn, int32_t renju
     book_record_move(grid, turn, renju_rule != 0, pos, score);
 }
 
-RENJU_API int32_t renju_solve_vcf(const int8_t* grid, int32_t attacker, int32_t renju_rule, int32_t max_plies, int32_t max_nodes, int32_t* out_pv_r, int32_t* out_pv_c, int32_t max_pv) {
+RENJU_API int32_t renju_solve_vcf_ex(
+    const int8_t* grid, int32_t attacker, int32_t renju_rule, int32_t exact_five_only,
+    int32_t max_plies, int32_t max_nodes, int32_t* out_pv_r, int32_t* out_pv_c, int32_t max_pv
+) {
     ensure_initialized();
     int8_t copy[CELLS]; std::memcpy(copy, grid, CELLS);
-    SearchLimits lim; lim.max_nodes = max_nodes > 0 ? max_nodes : 25000; lim.has_deadline = false;
+    SearchLimits lim; lim.max_nodes = max_nodes > 0 ? max_nodes : 45000; lim.has_deadline = false;
     std::vector<int> pv;
-    for (int p = 2; p <= max_plies; p += 2) {
+    int lim_p = std::clamp(max_plies, 2, 40);
+    for (int p = 2; p <= lim_p; p += 2) {
         pv.clear();
-        if (solve_vcf(copy, attacker, renju_rule != 0, p, lim, &pv)) {
+        if (solve_vcf(copy, attacker, renju_rule != 0, p, lim, &pv, exact_five_only != 0)) {
             int n = static_cast<int>(std::min<size_t>(pv.size(), static_cast<size_t>(std::max(0, max_pv))));
             for (int i = 0; i < n; ++i) { if (out_pv_r) out_pv_r[i] = pv[i] / N; if (out_pv_c) out_pv_c[i] = pv[i] % N; }
             return n;
@@ -2727,17 +2745,28 @@ RENJU_API int32_t renju_solve_vcf(const int8_t* grid, int32_t attacker, int32_t 
     return 0;
 }
 
-RENJU_API int32_t renju_solve_dfpn_vct(const int8_t* grid, int32_t attacker, int32_t renju_rule, int32_t max_plies, int32_t max_nodes, int32_t* out_pv_r, int32_t* out_pv_c, int32_t max_pv) {
+RENJU_API int32_t renju_solve_vcf(const int8_t* grid, int32_t attacker, int32_t renju_rule, int32_t max_plies, int32_t max_nodes, int32_t* out_pv_r, int32_t* out_pv_c, int32_t max_pv) {
+    return renju_solve_vcf_ex(grid, attacker, renju_rule, 0, max_plies, max_nodes, out_pv_r, out_pv_c, max_pv);
+}
+
+RENJU_API int32_t renju_solve_dfpn_vct_ex(
+    const int8_t* grid, int32_t attacker, int32_t renju_rule, int32_t exact_five_only,
+    int32_t max_plies, int32_t max_nodes, int32_t* out_pv_r, int32_t* out_pv_c, int32_t max_pv
+) {
     ensure_initialized();
     int8_t copy[CELLS]; std::memcpy(copy, grid, CELLS);
-    SearchLimits lim; lim.max_nodes = max_nodes > 0 ? max_nodes : 45000; lim.has_deadline = false;
+    SearchLimits lim; lim.max_nodes = max_nodes > 0 ? max_nodes : 80000; lim.has_deadline = false;
     std::vector<int> pv;
-    if (solve_dfpn_vct(copy, attacker, renju_rule != 0, std::clamp(max_plies, 4, 28), lim, &pv) && !pv.empty()) {
+    if (solve_dfpn_vct(copy, attacker, renju_rule != 0, std::clamp(max_plies, 4, 40), lim, &pv, exact_five_only != 0) && !pv.empty()) {
         int n = static_cast<int>(std::min<size_t>(pv.size(), static_cast<size_t>(std::max(0, max_pv))));
         for (int i = 0; i < n; ++i) { if (out_pv_r) out_pv_r[i] = pv[i] / N; if (out_pv_c) out_pv_c[i] = pv[i] % N; }
         return n;
     }
     return 0;
+}
+
+RENJU_API int32_t renju_solve_dfpn_vct(const int8_t* grid, int32_t attacker, int32_t renju_rule, int32_t max_plies, int32_t max_nodes, int32_t* out_pv_r, int32_t* out_pv_c, int32_t max_pv) {
+    return renju_solve_dfpn_vct_ex(grid, attacker, renju_rule, 0, max_plies, max_nodes, out_pv_r, out_pv_c, max_pv);
 }
 
 RENJU_API int32_t renju_get_tactical_hotspots(
@@ -2815,6 +2844,14 @@ RENJU_API void renju_search(
     auto t0 = Clock::now();
     bool renju = (renju_rule != 0);
     int slot = std::clamp(net_slot, 0, 3);
+    // Automatically upgrade Champion CPU search to Clean-Room Incremental ApexNNUE-v7 when loaded!
+    if (slot == 0 && style_code != 4 && apex_nnue::is_loaded_for(renju)) {
+        apex_nnue::search_nnue(
+            grid, move_count, color, renju, false, require_center_first != 0,
+            max_depth, width, vcf_plies, vct_plies, soft_time_ms, hard_time_ms, jitter, out
+        );
+        return;
+    }
     int style = (slot == 1) ? 4 : style_code;
 
     int soft_ms = std::max(30, soft_time_ms);
@@ -4681,6 +4718,136 @@ RENJU_API double renju_benchmark_vs_anchor10(int32_t num_openings, int32_t depth
     if (out_elo_diff) *out_elo_diff = diff;
     if (out_elo) *out_elo = std::max(1200, (anchor_elo > 500 ? anchor_elo : 1500) + diff);
     return wr;
+}
+
+// ============================================================================
+// AlphaRenju 7.0 Apex: Native C++20 Batched DAG-MCTS Exports
+// ============================================================================
+RENJU_API int32_t renju_mcts_create(int32_t cache_pow2) {
+    ensure_initialized();
+    std::lock_guard<std::mutex> lk(apex_mcts::g_mcts_mtx);
+    int32_t id = apex_mcts::g_mcts_next_id++;
+    apex_mcts::g_mcts_sessions[id] = std::make_unique<apex_mcts::ApexSession>(cache_pow2);
+    return id;
+}
+
+RENJU_API void renju_mcts_destroy(int32_t handle) {
+    std::lock_guard<std::mutex> lk(apex_mcts::g_mcts_mtx);
+    apex_mcts::g_mcts_sessions.erase(handle);
+}
+
+RENJU_API void renju_mcts_reset(int32_t handle, int32_t clear_cache) {
+    if (auto* s = apex_mcts::get_session(handle)) s->reset_tree(clear_cache != 0);
+}
+
+RENJU_API int32_t renju_mcts_begin(
+    int32_t handle, const int8_t* grid, int32_t move_count, int32_t turn,
+    int32_t renju_rule, int32_t exact_five_only, int32_t freestyle_stm,
+    uint64_t model_sig, int32_t style_code, int32_t root_width,
+    double c_puct, double fpu_reduction, int32_t enable_tree_vcf
+) {
+    ensure_initialized();
+    auto* s = apex_mcts::get_session(handle);
+    if (!s || !grid) return 0;
+    return s->begin_search(
+        grid, move_count, turn, renju_rule != 0, exact_five_only != 0, freestyle_stm != 0,
+        model_sig, style_code, root_width, c_puct, fpu_reduction, enable_tree_vcf != 0
+    );
+}
+
+RENJU_API void renju_mcts_filter_root(
+    int32_t handle, const int32_t* allowed_moves, int32_t allowed_count,
+    const int32_t* inject_moves, int32_t inject_count
+) {
+    if (auto* s = apex_mcts::get_session(handle)) {
+        s->filter_root(allowed_moves, allowed_count, inject_moves, inject_count);
+    }
+}
+
+RENJU_API int32_t renju_mcts_collect_batch(
+    int32_t handle, int32_t max_batch, int32_t max_total_steps, float* out_x16, int8_t* out_turns
+) {
+    auto* s = apex_mcts::get_session(handle);
+    if (!s) return 0;
+    return s->collect_batch(max_batch, max_total_steps, out_x16, out_turns);
+}
+
+RENJU_API void renju_mcts_submit_batch(
+    int32_t handle, int32_t batch_n, const float* pol_probs, const float* wdl_black, const float* moves_left
+) {
+    auto* s = apex_mcts::get_session(handle);
+    if (!s || !pol_probs || !wdl_black || !moves_left || batch_n <= 0) return;
+    s->submit_batch(batch_n, pol_probs, wdl_black, moves_left);
+}
+
+RENJU_API int32_t renju_mcts_should_extend(int32_t handle) {
+    auto* s = apex_mcts::get_session(handle);
+    return s ? s->should_extend() : 0;
+}
+
+RENJU_API void renju_mcts_extract(int32_t handle, int32_t jitter, RenjuSearchResult* out_result, RenjuMctsStats* out_stats) {
+    if (auto* s = apex_mcts::get_session(handle)) {
+        s->extract_result(jitter, out_result, out_stats);
+    }
+}
+
+RENJU_API void renju_encode_boards_16(
+    const int8_t* grids_flat, const int8_t* turns, int32_t count,
+    int32_t renju_rule, int32_t freestyle_stm, float* out_x16
+) {
+    ensure_initialized();
+    if (!grids_flat || !turns || !out_x16 || count <= 0) return;
+    for (int32_t i = 0; i < count; ++i) {
+        apex_mcts::encode_single_board_16(
+            grids_flat + static_cast<size_t>(i) * CELLS,
+            turns[i], renju_rule != 0, freestyle_stm != 0,
+            out_x16 + static_cast<size_t>(i) * 16 * CELLS
+        );
+    }
+}
+
+RENJU_API int32_t renju_nnue_load_file(const char* path) {
+    ensure_initialized();
+    return apex_nnue::load_from_file(path);
+}
+
+RENJU_API int32_t renju_nnue_load_bytes(const uint8_t* data, int32_t len) {
+    ensure_initialized();
+    if (!data || len <= 0) return 0;
+    return apex_nnue::load_from_memory(data, static_cast<size_t>(len));
+}
+
+RENJU_API int32_t renju_nnue_is_loaded(int32_t renju_rule) {
+    ensure_initialized();
+    return apex_nnue::is_loaded_for(renju_rule != 0) ? 1 : 0;
+}
+
+RENJU_API void renju_nnue_eval(const int8_t* grid, int32_t turn, int32_t renju_rule, double* out_wdl3, float* out_pol225) {
+    ensure_initialized();
+    if (!grid) return;
+    auto w = apex_nnue::get_weights_for(renju_rule != 0);
+    if (!w || !w->loaded) {
+        if (out_wdl3) { out_wdl3[0] = 0.48; out_wdl3[1] = 0.04; out_wdl3[2] = 0.48; }
+        return;
+    }
+    apex_nnue::NnueBoardState st;
+    st.init_from(grid, turn, renju_rule != 0, false, w.get());
+    double wdl[3];
+    st.evaluate(turn, wdl, out_pol225);
+    if (out_wdl3) { out_wdl3[0] = wdl[0]; out_wdl3[1] = wdl[1]; out_wdl3[2] = wdl[2]; }
+}
+
+RENJU_API void renju_nnue_search(
+    const int8_t* grid, int32_t move_count, int32_t color, int32_t renju_rule, int32_t exact_five_only,
+    int32_t require_center_first, int32_t max_depth, int32_t width, int32_t vcf_plies, int32_t vct_plies,
+    int32_t soft_time_ms, int32_t hard_time_ms, int32_t jitter, RenjuSearchResult* out_result
+) {
+    ensure_initialized();
+    if (!grid || !out_result) return;
+    apex_nnue::search_nnue(
+        grid, move_count, color, renju_rule != 0, exact_five_only != 0, require_center_first != 0,
+        max_depth, width, vcf_plies, vct_plies, soft_time_ms, hard_time_ms, jitter, out_result
+    );
 }
 
 } // extern "C"

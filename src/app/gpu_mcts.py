@@ -243,16 +243,103 @@ def _eval_batch_gpu(
     return pol_np, wdl_np, ml_f.cpu().numpy()
 
 
+def _eval_x16_gpu(
+    model: Any,
+    x16_f32: Any,
+    turns_np: Any,
+    device: Any,
+    use_bf16: bool = True,
+    sym_avg: int = 1,
+) -> tuple[Any, Any, Any]:
+    """Zero-encoding GPU forward pass directly from C++20 pre-encoded (B,16,15,15) float32 tensors."""
+    if getattr(model, "backend", "") == "directml":
+        return model.eval_x16_np(x16_f32, turns_np, sym_avg=sym_avg)
+    import numpy as np  # type: ignore
+    import torch  # type: ignore
+    import torch.nn.functional as F  # type: ignore
+
+    in_ch = int(getattr(model, "in_channels", 16))
+    is_stm = (str(getattr(model, "wdl_mode", "black")) == "stm")
+    x_cpu = x16_f32[:, :in_ch] if in_ch < 16 else x16_f32
+    x = torch.from_numpy(np.ascontiguousarray(x_cpu, dtype=np.float32)).to(device, non_blocking=True).to(memory_format=torch.channels_last)
+    B = x.shape[0]
+    B_pad = _pad_bucket(B)
+    if B_pad > B:
+        x_in = torch.zeros((B_pad, in_ch, N, N), device=device, dtype=x.dtype).to(memory_format=torch.channels_last)
+        x_in[:B].copy_(x)
+    else:
+        x_in = x
+    amp_dtype = torch.bfloat16 if use_bf16 else torch.float16
+
+    with torch.no_grad(), torch.amp.autocast("cuda", dtype=amp_dtype):
+        if sym_avg <= 1:
+            pol_l, wdl_l, ml = model(x_in)
+            if B_pad > B:
+                pol_l, wdl_l, ml = pol_l[:B], wdl_l[:B], ml[:B]
+        else:
+            syms = [0, 1, 2, 4, 3, 5, 6, 7][:sym_avg]
+            pol_acc = None
+            wdl_acc = None
+            ml_acc = None
+            for s in syms:
+                xs = apply_d4_tensor(x_in, s).contiguous(memory_format=torch.channels_last) if s > 0 else x_in
+                pl, wl, m = model(xs)
+                if B_pad > B:
+                    pl, wl, m = pl[:B], wl[:B], m[:B]
+                if s > 0:
+                    pl = invert_d4_tensor(pl.view(B, N, N), s).reshape(B, CELLS)
+                pol_acc = pl if pol_acc is None else (pol_acc + pl)
+                wdl_acc = wl if wdl_acc is None else (wdl_acc + wl)
+                ml_acc = m if ml_acc is None else (ml_acc + m)
+            inv = 1.0 / len(syms)
+            pol_l, wdl_l, ml = pol_acc * inv, wdl_acc * inv, ml_acc * inv
+
+        occ = (x[:, 2].flatten(1) < 0.5)
+        if is_stm:
+            illegal = occ
+        else:
+            forb_mask = (x[:, 3].flatten(1) > 0.5) & (x[:, 4].flatten(1) > 0.5)
+            illegal = occ | forb_mask
+        pol_l = pol_l.float().masked_fill(illegal, -1e9)
+        pol_p = F.softmax(pol_l, dim=1)
+        wdl_p = F.softmax(wdl_l.float(), dim=1)
+        ml_f = ml.float()
+
+    pol_np = pol_p.cpu().numpy()
+    wdl_np = wdl_p.cpu().numpy()
+    if is_stm:
+        is_w = np.asarray(turns_np, dtype=np.int8).reshape(-1) == WHITE
+        if np.any(is_w):
+            wdl_np[is_w] = wdl_np[is_w][:, [2, 1, 0]]
+    return pol_np, wdl_np, ml_f.cpu().numpy()
+
+
 # ---------------------------------------------------------------------------
-# Hybrid GPU Batched PUCT MCTS + C++ 24-ply df-pn VCT Engine (Interactive Play)
+# Hybrid GPU Batched PUCT MCTS + C++ 36-ply df-pn VCT Engine (Interactive Play)
 # ---------------------------------------------------------------------------
 class HybridGpuRenjuEngine:
-    """Interactive + Benchmark GPU Engine combining RTX 5070 Ti StarDomeResNetSE with C++ 24-ply df-pn VCT."""
+    """Interactive + Benchmark GPU Engine combining StarDome GPU Net with Native C++20 Apex DAG-MCTS + 36-ply df-pn VCT."""
 
-    def __init__(self, cpp_engine: RenjuEngine, model: Any, device: str = "cuda", warm_cudnn: bool = True) -> None:
+    def __init__(
+        self,
+        cpp_engine: RenjuEngine,
+        model: Any,
+        device: str = "cuda",
+        warm_cudnn: bool = True,
+        use_native_mcts: bool = True,
+        cache_pow2: int = 16,
+    ) -> None:
         self.cpp = cpp_engine
         self.model = model
         self.backend = str(getattr(model, "backend", "cuda"))
+        self.use_native_mcts = bool(use_native_mcts and self.cpp.has_native_mcts())
+        self._mcts_handle = self.cpp.mcts_create(cache_pow2) if self.use_native_mcts else 0
+        self._model_sig = (hash((id(model), getattr(model, "arch", "v6"), getattr(model, "wdl_mode", "black"), getattr(model, "in_channels", 16))) & 0xFFFFFFFFFFFFFFFF)
+        if self._model_sig == 0:
+            self._model_sig = 0x71A117A15EED
+        self._batch_cap = 32
+        self._x16_buf = None
+        self._turns_buf = None
         if self.backend == "directml":
             self.device = "directml"
             self.use_bf16 = False
@@ -287,10 +374,68 @@ class HybridGpuRenjuEngine:
             "bestCoord": "-",
         }
 
+    def __del__(self) -> None:
+        h = getattr(self, "_mcts_handle", 0)
+        if h and getattr(self, "cpp", None) is not None:
+            try:
+                self.cpp.mcts_destroy(h)
+            except Exception:
+                pass
+
+    def reset_mcts(self, clear_cache: bool = False) -> None:
+        if self._mcts_handle:
+            with self._lock:
+                self.cpp.mcts_reset(self._mcts_handle, clear_cache)
+
     def set_model(self, model: Any) -> None:
         with self._lock:
             self.model = model
             self.model.eval()
+            self._model_sig = (hash((id(model), getattr(model, "arch", "v6"), getattr(model, "wdl_mode", "black"), getattr(model, "in_channels", 16))) & 0xFFFFFFFFFFFFFFFF) or 1
+            if self._mcts_handle:
+                self.cpp.mcts_reset(self._mcts_handle, True)
+
+    def ponder_step(
+        self,
+        grid: list[int],
+        move_count: int,
+        color: int,
+        renju_rule: bool,
+        exact_five_only: bool = False,
+        style_code: int = 1,
+        max_batches: int = 2,
+    ) -> int:
+        """Low-impact background pondering step: advances C++20 MCTS tree while human thinks!"""
+        if not self.use_native_mcts or not self._mcts_handle or self._stop_evt.is_set():
+            return 0
+        import numpy as np  # type: ignore
+
+        is_stm = (str(getattr(self.model, "wdl_mode", "black")) == "stm")
+        if self._x16_buf is None:
+            self._x16_buf = np.empty((self._batch_cap, 16, N, N), dtype=np.float32)
+            self._turns_buf = np.empty((self._batch_cap,), dtype=np.int8)
+
+        with self._lock:
+            self.cpp.mcts_begin(
+                self._mcts_handle, grid, move_count, color, renju_rule, exact_five_only, is_stm,
+                self._model_sig, style_code, 20, 1.65 if style_code == 1 else 1.45, 0.22, True,
+            )
+            batch_sz = 16 if self.backend == "directml" else 32
+            total_evals = 0
+            for _ in range(max(1, int(max_batches))):
+                if self._stop_evt.is_set():
+                    break
+                n = self.cpp.mcts_collect_batch_np(
+                    self._mcts_handle, batch_sz, batch_sz * 6, self._x16_buf, self._turns_buf
+                )
+                if n <= 0:
+                    break
+                bp, bwdl, bml = _eval_x16_gpu(
+                    self.model, self._x16_buf[:n], self._turns_buf[:n], self.device, self.use_bf16, sym_avg=1
+                )
+                self.cpp.mcts_submit_batch_np(self._mcts_handle, n, bp, bwdl, bml)
+                total_evals += n
+            return total_evals
 
     def request_stop(self) -> None:
         self._stop_evt.set()
@@ -426,8 +571,8 @@ class HybridGpuRenjuEngine:
                      "winProb": wdl[0] + 0.5 * wdl[1], "policyPrior": 1.0, "threatOwn": 1.0, "pv": [coord_to_str(bp // N, bp % N)]}
                 ])
 
-            # 4. 8-Fold Canonical Opening Book hit (isolated by renju_rule Zobrist flag -> supports BOTH Renju & Freestyle!)
-            if use_book and jitter == 0 and move_count <= 14 and not opp_wins:
+            # 4. 8-Fold Canonical Deep DOE Opening Book hit (isolated by renju_rule Zobrist flag -> supports BOTH Renju & Freestyle!)
+            if use_book and jitter == 0 and move_count <= 20 and not opp_wins:
                 hit, bpos, bsc, bvis = self.cpp.book_lookup(grid, color, renju_rule)
                 if hit and bvis >= 3 and bsc >= 0.34 and 0 <= bpos < CELLS and g_np[bpos] == EMPTY:
                     if not (renju_rule and color == BLACK and forb_np[bpos] > 0):
@@ -438,19 +583,18 @@ class HybridGpuRenjuEngine:
                              "pv": [coord_to_str(bpos // N, bpos % N)]}
                         ], book_hit=True)
 
-            # 5. C++ 24-ply VCF & df-pn VCT Exact Forced-Kill Shield!
+            # 5. C++ 36-ply VCF & df-pn VCT Exact Forced-Kill Shield!
             if move_count >= 7 and not opp_wins:
                 if vcf_plies > 0:
-                    vcf_pv = self.cpp.solve_vcf(grid, color, renju_rule, max_plies=vcf_plies, max_nodes=32000)
+                    vcf_pv = self.cpp.solve_vcf(
+                        grid, color, renju_rule,
+                        max_plies=min(max(vcf_plies, 24), 36), max_nodes=50000, exact_five_only=exact_five_only,
+                    )
                     if vcf_pv:
                         bp = vcf_pv[0][0] * N + vcf_pv[0][1]
                         valid_vcf = g_np[bp] == EMPTY and not (renju_rule and color == BLACK and forb_np[bp] > 0)
-                        if valid_vcf and exact_five_only and not renju_rule and len(vcf_pv) == 1:
-                            g_np[bp] = color
-                            valid_vcf = _check_win_fast(g_np, bp // N, bp % N, color, False, True)
-                            g_np[bp] = EMPTY
                         if valid_vcf:
-                            wdl = (0.992, 0.0, 0.008) if color == BLACK else (0.008, 0.0, 0.992)
+                            wdl = (0.994, 0.0, 0.006) if color == BLACK else (0.006, 0.0, 0.994)
                             pv_pos = [r * N + c for r, c in vcf_pv]
                             return _finish(bp, wdl, float(len(pv_pos)), 256, len(pv_pos), 3, pv_pos, [
                                 {"r": bp // N, "c": bp % N, "coord": coord_to_str(bp // N, bp % N),
@@ -458,16 +602,15 @@ class HybridGpuRenjuEngine:
                                  "pv": [coord_to_str(r, c) for r, c in vcf_pv[:8]]}
                             ])
                 if vct_plies > 0 and move_count >= 9 and soft_ms >= 350:
-                    vct_pv = self.cpp.solve_dfpn_vct(grid, color, renju_rule, max_plies=min(vct_plies, 18), max_nodes=48000)
+                    vct_pv = self.cpp.solve_dfpn_vct(
+                        grid, color, renju_rule,
+                        max_plies=min(max(vct_plies, 24), 36), max_nodes=85000, exact_five_only=exact_five_only,
+                    )
                     if vct_pv:
                         bp = vct_pv[0][0] * N + vct_pv[0][1]
                         valid_vct = g_np[bp] == EMPTY and not (renju_rule and color == BLACK and forb_np[bp] > 0)
-                        if valid_vct and exact_five_only and not renju_rule and len(vct_pv) == 1:
-                            g_np[bp] = color
-                            valid_vct = _check_win_fast(g_np, bp // N, bp % N, color, False, True)
-                            g_np[bp] = EMPTY
                         if valid_vct:
-                            wdl = (0.988, 0.0, 0.012) if color == BLACK else (0.012, 0.0, 0.988)
+                            wdl = (0.990, 0.0, 0.010) if color == BLACK else (0.010, 0.0, 0.990)
                             pv_pos = [r * N + c for r, c in vct_pv]
                             return _finish(bp, wdl, float(len(pv_pos)), 512, len(pv_pos), 4, pv_pos, [
                                 {"r": bp // N, "c": bp % N, "coord": coord_to_str(bp // N, bp % N),
@@ -475,7 +618,140 @@ class HybridGpuRenjuEngine:
                                  "pv": [coord_to_str(r, c) for r, c in vct_pv[:8]]}
                             ])
 
-            # 6. Batched GPU PUCT MCTS on RTX 5070 Ti BF16!
+            # 6A. AlphaRenju 7.0 Apex: Native C++20 Batched DAG-MCTS + 8-Fold NN Cache + Tree Reuse + Dynamic FPU + LCB + Tree-Internal VCF!
+            if self.use_native_mcts and self._mcts_handle:
+                is_stm = (str(getattr(self.model, "wdl_mode", "black")) == "stm")
+                k_root = min(max(14, width + 6), 28)
+                c_puct = 1.65 if style_code == 1 else 1.45
+                fpu_red = 0.22
+                reused_v = self.cpp.mcts_begin(
+                    self._mcts_handle, grid, move_count, color, renju_rule, exact_five_only, is_stm,
+                    self._model_sig, style_code, k_root, c_puct, fpu_red, True,
+                )
+
+                # Prepare tactical hotspot injection & optional forced-block / opponent VCT defense filter
+                inject_moves: list[int] = []
+                allowed_moves: list[int] | None = None
+                if opp_wins:
+                    allowed_moves = list(opp_wins)
+                else:
+                    if move_count >= 4:
+                        inject_moves = self.cpp.get_tactical_hotspots(grid, color, renju_rule, max_out=8)
+                    if move_count >= 6 and vct_plies > 0 and soft_ms >= 220 and not self._stop_evt.is_set():
+                        opp_col = WHITE if color == BLACK else BLACK
+                        opp_vct = self.cpp.solve_dfpn_vct(
+                            grid, opp_col, renju_rule, max_plies=10, max_nodes=8000, exact_five_only=exact_five_only
+                        )
+                        if opp_vct and ((time.perf_counter() - t0) * 1000.0 < soft_ms * 0.28):
+                            cand_chk: list[int] = []
+                            for r_t, c_t in opp_vct[:4]:
+                                p_t = r_t * N + c_t
+                                if p_t not in cand_chk and g_np[p_t] == EMPTY and not (renju_rule and color == BLACK and forb_np[p_t] > 0):
+                                    cand_chk.append(p_t)
+                            for hm in inject_moves:
+                                if hm not in cand_chk:
+                                    cand_chk.append(hm)
+                            safe_moves: list[int] = []
+                            g_chk = list(grid)
+                            for m in cand_chk[:14]:
+                                if (time.perf_counter() - t0) * 1000.0 >= soft_ms * 0.35:
+                                    break
+                                g_chk[m] = color
+                                still_dead = self.cpp.solve_dfpn_vct(
+                                    g_chk, opp_col, renju_rule, max_plies=8, max_nodes=3500, exact_five_only=exact_five_only
+                                )
+                                g_chk[m] = EMPTY
+                                if not still_dead:
+                                    safe_moves.append(m)
+                            if safe_moves:
+                                allowed_moves = safe_moves
+                            for p_t in cand_chk[:4]:
+                                if p_t not in inject_moves:
+                                    inject_moves.insert(0, p_t)
+
+                if allowed_moves is not None or inject_moves:
+                    self.cpp.mcts_filter_root(self._mcts_handle, allowed_moves, inject_moves)
+
+                if self._x16_buf is None:
+                    self._x16_buf = np.empty((self._batch_cap, 16, N, N), dtype=np.float32)
+                    self._turns_buf = np.empty((self._batch_cap,), dtype=np.int8)
+
+                batch_sz = 16 if self.backend == "directml" else 32
+                sym_root = 8 if soft_ms >= 1500 else (4 if soft_ms >= 500 else (2 if soft_ms >= 220 else 1))
+                max_batches = max(8, min(1200, int(soft_ms * 0.45) + 12))
+                time_extended = False
+                batches_done = 0
+
+                while batches_done < max_batches and not self._stop_evt.is_set():
+                    el_ms = (time.perf_counter() - t0) * 1000.0
+                    if el_ms >= hard_ms and batches_done >= 2:
+                        break
+                    if el_ms >= soft_ms and batches_done >= 3:
+                        if self.cpp.mcts_should_extend(self._mcts_handle):
+                            time_extended = True
+                        else:
+                            break
+
+                    n_leaves = self.cpp.mcts_collect_batch_np(
+                        self._mcts_handle, batch_sz, batch_sz * 8, self._x16_buf, self._turns_buf
+                    )
+                    if n_leaves <= 0:
+                        batches_done += 1
+                        if batches_done >= 4:
+                            break
+                        continue
+
+                    cur_sym = sym_root if (batches_done == 0 and reused_v == 0 and n_leaves == 1) else 1
+                    with self._lock:
+                        bp, bwdl, bml = _eval_x16_gpu(
+                            self.model, self._x16_buf[:n_leaves], self._turns_buf[:n_leaves],
+                            self.device, self.use_bf16, sym_avg=cur_sym,
+                        )
+                    self.cpp.mcts_submit_batch_np(self._mcts_handle, n_leaves, bp, bwdl, bml)
+                    batches_done += 1
+
+                    if batches_done % 4 == 0:
+                        res_l, st_l = self.cpp.mcts_extract(self._mcts_handle, 0)
+                        self._live["nodes"] = st_l["rootVisits"]
+                        self._live["depthReached"] = st_l["maxTreeDepth"]
+                        self._live["elapsedMs"] = int((time.perf_counter() - t0) * 1000.0)
+                        self._live["bestR"] = int(res_l.best_r)
+                        self._live["bestC"] = int(res_l.best_c)
+                        self._live["bestCoord"] = coord_to_str(int(res_l.best_r), int(res_l.best_c)) if res_l.best_r >= 0 else "-"
+
+                res_f, st_f = self.cpp.mcts_extract(self._mcts_handle, jitter)
+                best_pos = int(res_f.best_r) * N + int(res_f.best_c) if res_f.best_r >= 0 else -1
+                pv_pos = [int(res_f.pv_r[i]) * N + int(res_f.pv_c[i]) for i in range(int(res_f.pv_len))]
+                cands_out = []
+                for i in range(int(res_f.cand_count)):
+                    ci = res_f.candidates[i]
+                    cpv = [coord_to_str(int(ci.pv_r[k]), int(ci.pv_c[k])) for k in range(int(ci.pv_len))]
+                    cands_out.append({
+                        "r": int(ci.r),
+                        "c": int(ci.c),
+                        "coord": coord_to_str(int(ci.r), int(ci.c)),
+                        "winProb": float(ci.win_prob),
+                        "policyPrior": float(ci.policy_prior),
+                        "threatOwn": float(ci.threat_own),
+                        "pv": cpv,
+                    })
+                out_d = _finish(
+                    best_pos,
+                    (float(res_f.wdl_black), float(res_f.wdl_draw), float(res_f.wdl_white)),
+                    float(res_f.est_moves_left),
+                    max(1, st_f["rootVisits"]),
+                    max(1, st_f["maxTreeDepth"]),
+                    int(res_f.status_code),
+                    pv_pos,
+                    cands_out,
+                    book_hit=False,
+                    time_ext=time_extended,
+                    best_prior=float(res_f.best_policy_prior),
+                )
+                out_d["mctsStats"] = st_f
+                return out_d
+
+            # 6B. Legacy Python Batched PUCT MCTS Fallback (kept for A/B benchmarking!)
             sym_root = 4 if soft_ms >= 1000 else (2 if soft_ms >= 400 else 1)
             with self._lock:
                 pol_p, wdl_p, ml_p = _eval_batch_gpu(

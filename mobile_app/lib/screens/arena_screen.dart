@@ -115,9 +115,12 @@ class ArenaScreen extends StatelessWidget {
 
   Widget _buildTopHeader(BuildContext context, HoshiPalette pal) {
     final is12m = ctrl.bridge.neural12mReady;
+    final pLabel = ctrl.bridge.paramCount >= 1000000
+        ? '${(ctrl.bridge.paramCount / 1000000.0).toStringAsFixed(1)}M'
+        : '13.7M';
     final badgeText = switch (ctrl.gameMode) {
       GameMode.pvp => ctrl.ruleMode.isRenju ? 'RIF 禁手' : '自由规则',
-      GameMode.pvai => is12m ? '12.6M · ${ctrl.bridge.engineElo}' : 'C++20 · ${ctrl.bridge.engineElo}',
+      GameMode.pvai => is12m ? '$pLabel · ${ctrl.bridge.engineElo}' : 'C++20 · ${ctrl.bridge.engineElo}',
       GameMode.aivai => '双引擎对抗',
     };
     final badgeCol = ctrl.gameMode == GameMode.pvp

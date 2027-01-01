@@ -290,4 +290,117 @@ Java_com_tianyuan_renju_tianyuan_1mobile_RenjuNativeBridge_nativeSearchJson(
     return env->NewStringUTF(js.c_str());
 }
 
+// ============================================================================
+// AlphaRenju 7.0 Apex: Incremental NNUE & Native C++20 Batched DAG-MCTS JNI
+// ============================================================================
+JNIEXPORT jint JNICALL
+Java_com_tianyuan_renju_tianyuan_1mobile_RenjuNativeBridge_nativeLoadNnueBytes(
+    JNIEnv* env, jclass, jbyteArray data
+) {
+    if (!data) return 0;
+    jsize len = env->GetArrayLength(data);
+    if (len <= 20) return 0;
+    jbyte* ptr = env->GetByteArrayElements(data, nullptr);
+    int32_t ok = renju_nnue_load_bytes(reinterpret_cast<const uint8_t*>(ptr), static_cast<int32_t>(len));
+    env->ReleaseByteArrayElements(data, ptr, JNI_ABORT);
+    return ok;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_tianyuan_renju_tianyuan_1mobile_RenjuNativeBridge_nativeNnueIsLoaded(
+    JNIEnv*, jclass, jint renjuRule
+) {
+    return renju_nnue_is_loaded(renjuRule);
+}
+
+JNIEXPORT jint JNICALL
+Java_com_tianyuan_renju_tianyuan_1mobile_RenjuNativeBridge_nativeMctsCreate(
+    JNIEnv*, jclass, jint cachePow2
+) {
+    return renju_mcts_create(cachePow2);
+}
+
+JNIEXPORT void JNICALL
+Java_com_tianyuan_renju_tianyuan_1mobile_RenjuNativeBridge_nativeMctsReset(
+    JNIEnv*, jclass, jint handle, jint clearCache
+) {
+    renju_mcts_reset(handle, clearCache);
+}
+
+JNIEXPORT jint JNICALL
+Java_com_tianyuan_renju_tianyuan_1mobile_RenjuNativeBridge_nativeMctsBegin(
+    JNIEnv* env, jclass, jint handle, jbyteArray grid, jint moveCount, jint turn,
+    jint renjuRule, jint exactFive, jint freestyleStm, jlong modelSig,
+    jint styleCode, jint rootWidth, jdouble cPuct, jdouble fpuRed, jint enableTreeVcf
+) {
+    jbyte* gp = env->GetByteArrayElements(grid, nullptr);
+    int32_t reused = renju_mcts_begin(
+        handle, reinterpret_cast<const int8_t*>(gp), moveCount, turn,
+        renjuRule, exactFive, freestyleStm, static_cast<uint64_t>(modelSig),
+        styleCode, rootWidth, cPuct, fpuRed, enableTreeVcf
+    );
+    env->ReleaseByteArrayElements(grid, gp, JNI_ABORT);
+    return reused;
+}
+
+JNIEXPORT void JNICALL
+Java_com_tianyuan_renju_tianyuan_1mobile_RenjuNativeBridge_nativeMctsFilterRoot(
+    JNIEnv* env, jclass, jint handle, jintArray allowed, jintArray inject
+) {
+    jint* ap = allowed ? env->GetIntArrayElements(allowed, nullptr) : nullptr;
+    jsize ac = allowed ? env->GetArrayLength(allowed) : 0;
+    jint* ip = inject ? env->GetIntArrayElements(inject, nullptr) : nullptr;
+    jsize ic = inject ? env->GetArrayLength(inject) : 0;
+    renju_mcts_filter_root(handle, ap, static_cast<int32_t>(ac), ip, static_cast<int32_t>(ic));
+    if (ap) env->ReleaseIntArrayElements(allowed, ap, JNI_ABORT);
+    if (ip) env->ReleaseIntArrayElements(inject, ip, JNI_ABORT);
+}
+
+JNIEXPORT jint JNICALL
+Java_com_tianyuan_renju_tianyuan_1mobile_RenjuNativeBridge_nativeMctsCollectBatch(
+    JNIEnv* env, jclass, jint handle, jint maxBatch, jint maxTotalSteps,
+    jfloatArray outX16, jbyteArray outTurns
+) {
+    jfloat* xp = outX16 ? env->GetFloatArrayElements(outX16, nullptr) : nullptr;
+    jbyte* tp = outTurns ? env->GetByteArrayElements(outTurns, nullptr) : nullptr;
+    int32_t n = renju_mcts_collect_batch(handle, maxBatch, maxTotalSteps, xp, reinterpret_cast<int8_t*>(tp));
+    if (xp) env->ReleaseFloatArrayElements(outX16, xp, 0);
+    if (tp) env->ReleaseByteArrayElements(outTurns, tp, 0);
+    return n;
+}
+
+JNIEXPORT void JNICALL
+Java_com_tianyuan_renju_tianyuan_1mobile_RenjuNativeBridge_nativeMctsSubmitBatch(
+    JNIEnv* env, jclass, jint handle, jint batchN,
+    jfloatArray polProbs, jfloatArray wdlBlack, jfloatArray movesLeft
+) {
+    if (batchN <= 0 || !polProbs || !wdlBlack || !movesLeft) return;
+    jfloat* pp = env->GetFloatArrayElements(polProbs, nullptr);
+    jfloat* wp = env->GetFloatArrayElements(wdlBlack, nullptr);
+    jfloat* mp = env->GetFloatArrayElements(movesLeft, nullptr);
+    renju_mcts_submit_batch(handle, batchN, pp, wp, mp);
+    env->ReleaseFloatArrayElements(polProbs, pp, JNI_ABORT);
+    env->ReleaseFloatArrayElements(wdlBlack, wp, JNI_ABORT);
+    env->ReleaseFloatArrayElements(movesLeft, mp, JNI_ABORT);
+}
+
+JNIEXPORT jint JNICALL
+Java_com_tianyuan_renju_tianyuan_1mobile_RenjuNativeBridge_nativeMctsShouldExtend(
+    JNIEnv*, jclass, jint handle
+) {
+    return renju_mcts_should_extend(handle);
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_tianyuan_renju_tianyuan_1mobile_RenjuNativeBridge_nativeMctsExtractJson(
+    JNIEnv* env, jclass, jint handle, jint jitter, jint elapsedMs
+) {
+    RenjuSearchResult res{};
+    RenjuMctsStats st{};
+    renju_mcts_extract(handle, jitter, &res, &st);
+    res.elapsed_ms = elapsedMs > 0 ? elapsedMs : 1;
+    std::string js = searchResultToJson(res);
+    return env->NewStringUTF(js.c_str());
+}
+
 } // extern "C"

@@ -17,14 +17,18 @@ for p in reversed(extra_pathex):
     if p not in sys.path:
         sys.path.insert(0, p)
 
-# Zero-setup All-in-One models: 12.6M Pure-FP16 DirectML ONNX (embedded 6,774 opening book!) + CPU C++20 fallback + 300 Pro Classics
+# Zero-setup All-in-One models: StarDome-v7 Ultra DirectML FP16 (fallback v6) + ApexNNUE-v7 + C++20 fallback + 300 Pro Classics
+_has_v7_ren = (project_root / "models" / "alpharenju_v7_renju_ultra.onnx").is_file()
+_has_v7_fs = (project_root / "models" / "alpharenju_v7_freestyle_ultra.onnx").is_file()
 bundled_models = [
     "alpharenju_v4_pretrained.json",
+    "apex_nnue_v7.bin",
+    "mobile_opening_book.json",
     "golden_anchor_v4.bin.z",
     "pro_classics_300.json",
-    "alpharenju_v6_gpu.onnx",
+    "alpharenju_v7_renju_ultra.onnx" if _has_v7_ren else "alpharenju_v6_gpu.onnx",
     "alpharenju_v6_pro_human.onnx",
-    "alpharenju_v6_freestyle.onnx",
+    "alpharenju_v7_freestyle_ultra.onnx" if _has_v7_fs else "alpharenju_v6_freestyle.onnx",
 ]
 model_datas = [
     (str(project_root / "models" / fname), "models")

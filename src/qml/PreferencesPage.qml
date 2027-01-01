@@ -564,8 +564,8 @@ RowLayout {
                                 OpalText {
                                     Layout.fillWidth: true
                                     text: app.gpuState.available
-                                          ? ("已检测到 " + app.gpuState.name + " (" + app.gpuState.precision + ")，运行 12.6M StarDome-v6 职业融合网络 (Elo 2833)")
-                                          : "未检测到硬件加速显卡，当前自动运行纯 CPU 引擎 (AlphaRenju 4.5)"
+                                          ? ("已检测到 " + app.gpuState.name + " (" + app.gpuState.precision + ")，运行 AlphaRenju 7.0 Apex 29.1M 双规则专精网络")
+                                          : "未检测到硬件加速显卡，当前自动运行纯 CPU 引擎 (ApexNNUE 7.0)"
                                     size: 11.5; color: ink.secondary; wrapMode: Text.Wrap
                                 }
                             }
@@ -628,7 +628,7 @@ RowLayout {
                             ColumnLayout {
                                 Layout.fillWidth: true; spacing: 3
                                 OpalText { text: "天元 · 国际连珠 AI"; size: 20; font.weight: Font.DemiBold }
-                                OpalText { text: "Opal 2.5 Tahoe 前端架构 · AlphaRenju 6.5 GPU × 4.5 CPU 双核引擎"; size: 12.5; color: ink.secondary }
+                                OpalText { text: "Opal 2.5 Tahoe 前端架构 · AlphaRenju 7.0 Apex × ApexNNUE-v7 双核引擎"; size: 12.5; color: ink.secondary }
                             }
                         }
 
@@ -640,12 +640,12 @@ RowLayout {
                             columnSpacing: 16; rowSpacing: 10
                             Repeater {
                                 model: [
-                                    { k: "旗舰主网络", v: "12.6M StarDome-v6 (10×256 SE · 16通道) · Elo 2833" },
-                                    { k: "拟人职业流", v: "职业九段·拟人名局流 (RIFDB S级) · Elo 2782" },
-                                    { k: "验证开局书", v: "6,774 条 8 重对称职业验真规范定式" },
-                                    { k: "战术搜索核", v: "C++20 24层 df-pn VCT + 18层 VCF 绝杀盾" },
-                                    { k: "内置名局库", v: "300 局世锦赛 / 名人战 / 全国赛巅峰棋谱" },
-                                    { k: "视觉与排版", v: "PingFang SC + SF Pro Display · Direct3D11 液态玻璃" }
+                                    { k: "旗舰主网络", v: "29.1M StarDome-v7 Apex (14×320 · 四向9格对角 + 2×全盘自注意力)" },
+                                    { k: "双规则专精", v: "RIF 禁手专精 + 自由无禁手纯先手对称 (0.000000 误差)" },
+                                    { k: "原生态搜索", v: "C++20 批量 DAG-MCTS · 8重对称缓存 · 对手回合后台沉思" },
+                                    { k: "战术杀棋核", v: "C++20 40层 df-pn VCT + 树内 VCF 探针 + 深度 DOE 开局书" },
+                                    { k: "纯 CPU 引擎", v: "ApexNNUE-v7 四向增量线型网络 (88K 参数 · 3.6× 提速)" },
+                                    { k: "内置名局库", v: "300 局世锦赛 / 名人战 / 全国赛巅峰棋谱" }
                                 ]
                                 delegate: ColumnLayout {
                                     Layout.fillWidth: true; Layout.minimumWidth: 0; spacing: 2

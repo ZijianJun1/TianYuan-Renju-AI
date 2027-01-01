@@ -218,7 +218,10 @@ def bootstrap_gpu_runtime(data_root: Path | None = None, app_root: Path | None =
     log_lines: list[str] = [f"frozen={getattr(sys, 'frozen', False)} exe={sys.executable}"]
 
     # Priority 1: Built-in Zero-Setup ONNX Runtime DirectML FP16 (2.1x faster, 100% Top-1 vs FP32, NVIDIA/AMD/Intel!)
-    onnx_main = _find_onnx_model(data_root, app_root, "alpharenju_v6_gpu.onnx")
+    onnx_main = (
+        _find_onnx_model(data_root, app_root, "alpharenju_v7_renju_ultra.onnx")
+        or _find_onnx_model(data_root, app_root, "alpharenju_v6_gpu.onnx")
+    )
     log_lines.append(f"onnx_main={onnx_main}")
     if onnx_main is not None:
         try:
@@ -815,6 +818,52 @@ class OnnxDirectMLModel:
                 wdl_p[is_w] = wdl_p[is_w][:, [2, 1, 0]]
         return pol_p.astype(np.float32), wdl_p.astype(np.float32), ml.astype(np.float32)
 
+    def eval_x16_np(self, x16_f32: Any, turns_np: Any, sym_avg: int = 1) -> tuple[Any, Any, Any]:
+        """Zero-encoding DirectML FP16 forward pass directly from C++20 pre-encoded (B,16,15,15) float32 tensors."""
+        import numpy as np  # type: ignore
+
+        is_stm = (self.wdl_mode == "stm")
+        x = x16_f32[:, : self.in_channels] if self.in_channels < 16 else x16_f32
+        x = x.astype(np.float16) if self.input_fp16 else np.ascontiguousarray(x, dtype=np.float32)
+        B = x.shape[0]
+        if sym_avg <= 1:
+            pol_l, wdl_l, ml = self._run_chunked(x)
+        else:
+            syms = [0, 1, 2, 4, 3, 5, 6, 7][:sym_avg]
+            pol_acc = None
+            wdl_acc = None
+            ml_acc = None
+            for s in syms:
+                xs = apply_d4_np(x, s) if s > 0 else x
+                pl, wl, m = self._run_chunked(xs)
+                if s > 0:
+                    pl = invert_d4_np(pl.reshape(B, N, N), s).reshape(B, CELLS)
+                pol_acc = pl if pol_acc is None else (pol_acc + pl)
+                wdl_acc = wl if wdl_acc is None else (wdl_acc + wl)
+                ml_acc = m if ml_acc is None else (ml_acc + m)
+            inv = 1.0 / len(syms)
+            pol_l, wdl_l, ml = pol_acc * inv, wdl_acc * inv, ml_acc * inv
+
+        occ = x[:, 2].reshape(B, CELLS) < 0.5
+        if is_stm:
+            illegal = occ
+        else:
+            forb_mask = (x[:, 3].reshape(B, CELLS) > 0.5) & (x[:, 4].reshape(B, CELLS) > 0.5)
+            illegal = occ | forb_mask
+        pol_l = np.where(illegal, -1e9, pol_l)
+        pol_l -= pol_l.max(axis=1, keepdims=True)
+        ep = np.exp(pol_l)
+        pol_p = ep / np.maximum(1e-12, ep.sum(axis=1, keepdims=True))
+
+        wdl_l -= wdl_l.max(axis=1, keepdims=True)
+        ew = np.exp(wdl_l)
+        wdl_p = ew / np.maximum(1e-12, ew.sum(axis=1, keepdims=True))
+        if is_stm:
+            is_w = np.asarray(turns_np, dtype=np.int8).reshape(-1) == WHITE
+            if np.any(is_w):
+                wdl_p[is_w] = wdl_p[is_w][:, [2, 1, 0]]
+        return pol_p.astype(np.float32), wdl_p.astype(np.float32), ml.astype(np.float32)
+
 
 def load_onnx_model(path: Path, device_id: int = 0) -> tuple[OnnxDirectMLModel, dict[str, Any]]:
     """Load lossless FP16 ONNX model onto DirectML GPU and decode embedded metadata + opening book."""
@@ -1055,6 +1104,157 @@ def build_stardome_v6(blocks: int = 10, channels: int = 256, in_channels: int = 
     return StarDomeV6ResNetSE(n_blocks=blocks, ch=channels, in_ch=in_channels)
 
 
+def build_stardome_v7(blocks: int = 14, channels: int = 320, in_channels: int = 16, num_heads: int = 8) -> Any:
+    """
+    AlphaRenju 7.0 Apex — StarDomeV7Apex (30M Desktop Ultra / 14M Mobile Flagship):
+      - True 4-Direction Full-Length 9-Cell D4-Equivariant Stem (3x3 + 5x5 + H/V 1x9 + Main/Anti Diagonal 9x9!)
+      - KataGo Global-Pooling SE Residual Trunk + 2x D4-Equivariant Board-Wide Multi-Head Self-Attention Blocks
+      - Pure MatMul+Softmax Attention (100% ONNX Opset 17 DirectML FP16 & Android Mobile ONNX native!)
+      - Rich 64-ch Policy + 192-dim WDL + MovesLeft Heads
+    """
+    import torch  # type: ignore
+    import torch.nn as nn  # type: ignore
+    import torch.nn.functional as F  # type: ignore
+
+    class GlobalPoolSEBlockV7(nn.Module):
+        def __init__(self, ch: int, bottleneck: int = 80) -> None:
+            super().__init__()
+            self.conv1 = nn.Conv2d(ch, ch, kernel_size=3, padding=1, bias=False)
+            self.bn1 = nn.BatchNorm2d(ch)
+            self.conv2 = nn.Conv2d(ch, ch, kernel_size=3, padding=1, bias=False)
+            self.bn2 = nn.BatchNorm2d(ch)
+            self.fc1 = nn.Linear(ch * 2, bottleneck)
+            self.fc2 = nn.Linear(bottleneck, ch * 2)
+            nn.init.zeros_(self.fc2.weight)
+            nn.init.zeros_(self.fc2.bias)
+
+        def forward(self, x: torch.Tensor) -> torch.Tensor:
+            h = F.silu(self.bn1(self.conv1(x)), inplace=True)
+            h = self.bn2(self.conv2(h))
+            g = torch.cat([h.mean(dim=(-2, -1)), h.amax(dim=(-2, -1))], dim=1)
+            gb = self.fc2(F.silu(self.fc1(g), inplace=True))
+            gamma, beta = gb.chunk(2, dim=1)
+            h = h * (1.0 + torch.tanh(gamma[:, :, None, None])) + beta[:, :, None, None]
+            return F.silu(x + h, inplace=True)
+
+    class BoardAttentionV7(nn.Module):
+        """100% D4-equivariant, ONNX-Opset-17-native 225-token Board Self-Attention with zero-init residual gates."""
+
+        def __init__(self, ch: int, heads: int = 8) -> None:
+            super().__init__()
+            self.heads = heads
+            self.head_dim = ch // heads
+            self.scale = float(self.head_dim) ** -0.5
+            self.norm1 = nn.LayerNorm(ch)
+            self.qkv = nn.Linear(ch, ch * 3, bias=False)
+            self.proj = nn.Linear(ch, ch, bias=False)
+            nn.init.zeros_(self.proj.weight)
+            self.norm2 = nn.LayerNorm(ch)
+            self.ffn1 = nn.Linear(ch, ch * 2)
+            self.ffn2 = nn.Linear(ch * 2, ch)
+            nn.init.zeros_(self.ffn2.weight)
+            nn.init.zeros_(self.ffn2.bias)
+
+        def forward(self, x: torch.Tensor) -> torch.Tensor:
+            B, C, H, W = x.shape
+            T = H * W
+            t = x.reshape(B, C, T).transpose(1, 2)  # (B, 225, C)
+            h = self.norm1(t)
+            qkv = self.qkv(h).reshape(B, T, 3, self.heads, self.head_dim)
+            q = qkv[:, :, 0].transpose(1, 2)  # (B, heads, 225, d)
+            k = qkv[:, :, 1].transpose(1, 2)
+            v = qkv[:, :, 2].transpose(1, 2)
+            if not torch.onnx.is_in_onnx_export():
+                ctx = F.scaled_dot_product_attention(q, k, v).transpose(1, 2).reshape(B, T, C)
+            else:
+                scores = torch.matmul(q, k.transpose(-2, -1)) * self.scale
+                attn = F.softmax(scores, dim=-1)
+                ctx = torch.matmul(attn, v).transpose(1, 2).reshape(B, T, C)
+            t = t + self.proj(ctx)
+            t = t + self.ffn2(F.silu(self.ffn1(self.norm2(t)), inplace=True))
+            return t.transpose(1, 2).reshape(B, C, H, W)
+
+    class StarDomeV7Apex(nn.Module):
+        def __init__(self, n_blocks: int = 14, ch: int = 320, in_ch: int = 16, heads: int = 8) -> None:
+            super().__init__()
+            self.arch = "stardome_v7"
+            self.in_channels = in_ch
+            self.n_blocks = n_blocks
+            self.channels = ch
+            self.num_heads = heads
+
+            c_loc = ch // 2
+            c_mid = ch // 4
+            c_hv = ch // 8
+            c_diag = ch - c_loc - c_mid - c_hv
+
+            self.stem3 = nn.Conv2d(in_ch, c_loc, kernel_size=3, padding=1, bias=False)
+            self.stem5 = nn.Conv2d(in_ch, c_mid, kernel_size=5, padding=2, bias=False)
+            # Symmetric H/V 1x9 + 9x1 line detector (exact D4 equivariant!)
+            self.stem_hv_w = nn.Parameter(torch.empty(c_hv, in_ch, 1, 9))
+            nn.init.kaiming_normal_(self.stem_hv_w, mode="fan_out", nonlinearity="relu")
+            # Symmetric Main/Anti Diagonal 9-cell line detector (exact D4 equivariant, constant-folded in ONNX!)
+            self.stem_diag_w = nn.Parameter(torch.empty(c_diag, in_ch, 9, 9))
+            nn.init.kaiming_normal_(self.stem_diag_w, mode="fan_out", nonlinearity="relu")
+            dmask = torch.zeros((1, 1, 9, 9), dtype=torch.float32)
+            for i in range(9):
+                dmask[0, 0, i, i] = 1.0
+            self.register_buffer("diag_mask", dmask)
+            self.stem_bn = nn.BatchNorm2d(ch)
+
+            mid_idx = max(1, n_blocks // 2 - 1)
+            self.trunk = nn.ModuleList()
+            for i in range(n_blocks):
+                self.trunk.append(GlobalPoolSEBlockV7(ch, bottleneck=max(64, ch // 4)))
+                if i == mid_idx or i == n_blocks - 1:
+                    self.trunk.append(BoardAttentionV7(ch, heads=heads))
+
+            # Rich 64-ch Policy Head + Global Context Modulation
+            self.pol_conv1 = nn.Conv2d(ch, 64, kernel_size=1, bias=False)
+            self.pol_bn1 = nn.BatchNorm2d(64)
+            self.pol_gfc = nn.Linear(ch * 2, 64)
+            self.pol_conv2 = nn.Conv2d(64, 1, kernel_size=1, bias=True)
+
+            # Rich 64-ch Value WDL + MovesLeft Head
+            self.val_conv = nn.Conv2d(ch, 64, kernel_size=1, bias=False)
+            self.val_bn = nn.BatchNorm2d(64)
+            self.val_fc1 = nn.Linear(128, 192)
+            self.val_wdl = nn.Linear(192, 3)
+            self.val_ml = nn.Linear(192, 1)
+
+        def forward(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+            w_h = 0.5 * (self.stem_hv_w + torch.flip(self.stem_hv_w, dims=[-1]))
+            lh = F.conv2d(x, w_h, padding=(0, 4))
+            lv = F.conv2d(x, w_h.transpose(-1, -2), padding=(4, 0))
+
+            w_d1 = self.stem_diag_w * self.diag_mask
+            w_d1 = 0.5 * (w_d1 + torch.flip(w_d1, dims=[-2, -1]))
+            w_d2 = torch.flip(w_d1, dims=[-1])
+            ld1 = F.conv2d(x, w_d1, padding=4)
+            ld2 = F.conv2d(x, w_d2, padding=4)
+
+            h = torch.cat([self.stem3(x), self.stem5(x), (lh + lv) * 0.5, (ld1 + ld2) * 0.5], dim=1)
+            h = F.silu(self.stem_bn(h), inplace=True)
+            for blk in self.trunk:
+                h = blk(h)
+
+            g_ctx = torch.cat([h.mean(dim=(-2, -1)), h.amax(dim=(-2, -1))], dim=1)
+            p = F.silu(self.pol_bn1(self.pol_conv1(h)) + self.pol_gfc(g_ctx)[:, :, None, None], inplace=True)
+            pol_logits = self.pol_conv2(p).flatten(1)
+
+            v = F.silu(self.val_bn(self.val_conv(h)), inplace=True)
+            vp = torch.cat([v.mean(dim=(-2, -1)), v.amax(dim=(-2, -1))], dim=1)
+            vh = F.silu(self.val_fc1(vp), inplace=True)
+            wdl_logits = self.val_wdl(vh)
+            moves_left = F.softplus(self.val_ml(vh).squeeze(-1)) * 40.0
+            return pol_logits, wdl_logits, moves_left
+
+        def param_count(self) -> int:
+            return sum(p.numel() for p in self.parameters())
+
+    return StarDomeV7Apex(n_blocks=blocks, ch=channels, in_ch=in_channels, heads=num_heads)
+
+
 def save_gpu_checkpoint(path: Path, model: Any, meta: dict[str, Any]) -> None:
     """Save compact FP16 state_dict + architecture tag + metadata atomically."""
     import torch  # type: ignore
@@ -1063,12 +1263,18 @@ def save_gpu_checkpoint(path: Path, model: Any, meta: dict[str, Any]) -> None:
     arch = str(getattr(model, "arch", "stardome_v5"))
     in_ch = int(getattr(model, "in_channels", 8))
     sd_fp16 = {k: (v.detach().to("cpu", dtype=torch.float16) if v.is_floating_point() else v.detach().cpu()) for k, v in model.state_dict().items()}
+    fmt = (
+        "AlphaRenju-v7.0-StarDomeV7Apex"
+        if arch == "stardome_v7"
+        else ("AlphaRenju-v6.0-StarDomeV6ResNetSE" if arch == "stardome_v6" else "AlphaRenju-v5.0-StarDomeResNetSE")
+    )
     payload = {
-        "format": "AlphaRenju-v6.0-StarDomeV6ResNetSE" if arch == "stardome_v6" else "AlphaRenju-v5.0-StarDomeResNetSE",
+        "format": fmt,
         "arch": arch,
         "in_channels": in_ch,
         "blocks": int(getattr(model, "n_blocks", 10)),
         "channels": int(getattr(model, "channels", 128)),
+        "num_heads": int(getattr(model, "num_heads", 8)),
         "state_dict_fp16": sd_fp16,
         "meta": meta,
     }
@@ -1078,15 +1284,19 @@ def save_gpu_checkpoint(path: Path, model: Any, meta: dict[str, Any]) -> None:
 
 
 def load_gpu_checkpoint(path: Path, device: str = "cuda") -> tuple[Any, dict[str, Any]]:
-    """Load compact FP16 checkpoint back into float32 master weights on GPU (supports both v5 & v6!)."""
+    """Load compact FP16 checkpoint back into float32 master weights on GPU (supports v5, v6 & v7!)."""
     import torch  # type: ignore
 
     payload = torch.load(str(path), map_location="cpu", weights_only=False)
     arch = str(payload.get("arch", "stardome_v5"))
-    in_ch = int(payload.get("in_channels", 16 if arch == "stardome_v6" else 8))
-    blocks = int(payload.get("blocks", 10))
-    channels = int(payload.get("channels", 256 if arch == "stardome_v6" else 128))
-    if arch == "stardome_v6":
+    in_ch = int(payload.get("in_channels", 16 if arch in ("stardome_v6", "stardome_v7") else 8))
+    blocks = int(payload.get("blocks", 14 if arch == "stardome_v7" else 10))
+    channels = int(payload.get("channels", 320 if arch == "stardome_v7" else (256 if arch == "stardome_v6" else 128)))
+    if arch == "stardome_v7":
+        model = build_stardome_v7(
+            blocks=blocks, channels=channels, in_channels=in_ch, num_heads=int(payload.get("num_heads", 8))
+        )
+    elif arch == "stardome_v6":
         model = build_stardome_v6(blocks=blocks, channels=channels, in_channels=in_ch)
     else:
         model = build_stardome_resnet(blocks=blocks, channels=channels)

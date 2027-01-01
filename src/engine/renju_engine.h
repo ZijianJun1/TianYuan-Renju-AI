@@ -273,6 +273,130 @@ RENJU_API int32_t renju_get_tactical_hotspots(
     int32_t max_out
 );
 
+// ============================================================================
+// AlphaRenju 7.0 Apex: Native C++20 Batched DAG-MCTS + 8-Fold Canonical Cache
+//   + 0/1/2-Ply Subtree Reuse + KataGo Dynamic FPU + LCB + Tree-Internal VCF
+//   + Bit-Exact 16-Channel Encoder + 40-Ply Exact-Five-Aware df-pn VCT
+// ============================================================================
+typedef struct {
+    int32_t root_visits;
+    int32_t reused_visits;
+    int32_t cache_hits;
+    int32_t cache_misses;
+    int32_t vcf_probes;
+    int32_t vcf_terminals;
+    int32_t max_tree_depth;
+    int32_t total_nodes;
+} RenjuMctsStats;
+
+RENJU_API int32_t renju_mcts_create(int32_t cache_pow2);
+RENJU_API void renju_mcts_destroy(int32_t handle);
+RENJU_API void renju_mcts_reset(int32_t handle, int32_t clear_cache);
+
+RENJU_API int32_t renju_mcts_begin(
+    int32_t handle,
+    const int8_t* grid,
+    int32_t move_count,
+    int32_t turn,
+    int32_t renju_rule,
+    int32_t exact_five_only,
+    int32_t freestyle_stm,
+    uint64_t model_sig,
+    int32_t style_code,
+    int32_t root_width,
+    double c_puct,
+    double fpu_reduction,
+    int32_t enable_tree_vcf
+);
+
+RENJU_API void renju_mcts_filter_root(
+    int32_t handle,
+    const int32_t* allowed_moves,
+    int32_t allowed_count,
+    const int32_t* inject_moves,
+    int32_t inject_count
+);
+
+RENJU_API int32_t renju_mcts_collect_batch(
+    int32_t handle,
+    int32_t max_batch,
+    int32_t max_total_steps,
+    float* out_x16,
+    int8_t* out_turns
+);
+
+RENJU_API void renju_mcts_submit_batch(
+    int32_t handle,
+    int32_t batch_n,
+    const float* pol_probs,
+    const float* wdl_black,
+    const float* moves_left
+);
+
+RENJU_API int32_t renju_mcts_should_extend(int32_t handle);
+
+RENJU_API void renju_mcts_extract(
+    int32_t handle,
+    int32_t jitter,
+    RenjuSearchResult* out_result,
+    RenjuMctsStats* out_stats
+);
+
+RENJU_API void renju_encode_boards_16(
+    const int8_t* grids_flat,
+    const int8_t* turns,
+    int32_t count,
+    int32_t renju_rule,
+    int32_t freestyle_stm,
+    float* out_x16
+);
+
+RENJU_API int32_t renju_solve_vcf_ex(
+    const int8_t* grid,
+    int32_t attacker,
+    int32_t renju_rule,
+    int32_t exact_five_only,
+    int32_t max_plies,
+    int32_t max_nodes,
+    int32_t* out_pv_r,
+    int32_t* out_pv_c,
+    int32_t max_pv
+);
+
+RENJU_API int32_t renju_solve_dfpn_vct_ex(
+    const int8_t* grid,
+    int32_t attacker,
+    int32_t renju_rule,
+    int32_t exact_five_only,
+    int32_t max_plies,
+    int32_t max_nodes,
+    int32_t* out_pv_r,
+    int32_t* out_pv_c,
+    int32_t max_pv
+);
+
+// AlphaRenju 7.0 ApexNNUE-v7: Clean-Room Incremental 4-Dir Line-Pattern NNUE (~10 us/eval!)
+RENJU_API int32_t renju_nnue_load_file(const char* path);
+RENJU_API int32_t renju_nnue_load_bytes(const uint8_t* data, int32_t len);
+RENJU_API int32_t renju_nnue_is_loaded(int32_t renju_rule);
+RENJU_API void renju_nnue_eval(const int8_t* grid, int32_t turn, int32_t renju_rule, double* out_wdl3, float* out_pol225);
+RENJU_API void renju_nnue_search(
+    const int8_t* grid,
+    int32_t move_count,
+    int32_t color,
+    int32_t renju_rule,
+    int32_t exact_five_only,
+    int32_t require_center_first,
+    int32_t max_depth,
+    int32_t width,
+    int32_t vcf_plies,
+    int32_t vct_plies,
+    int32_t soft_time_ms,
+    int32_t hard_time_ms,
+    int32_t jitter,
+    RenjuSearchResult* out_result
+);
+
 // Game Analysis
 RENJU_API int32_t renju_analyze_game(
     const int32_t* moves_r,

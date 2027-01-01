@@ -102,15 +102,19 @@ class _LocalAiBackend:
                 bk = d.get("openingBook")
                 if isinstance(bk, list) and bk:
                     cpp.book_import(bk)
+            nnue_bin = PROJECT_ROOT / "models" / "apex_nnue_v7.bin"
+            if nnue_bin.is_file():
+                cpp.nnue_load_file(nnue_bin)
 
             with self._lock:
                 self.cpp = cpp
                 self.book_count = cpp.book_size()
 
-            # Attach zero-setup 12.6M DirectML FP16 GPU!
+            # Attach zero-setup DirectML FP16 GPU (prefer StarDome-v7 Ultra 30M, fallback v6 12.6M)!
             ginfo = bootstrap_gpu_runtime(PROJECT_ROOT, SRC_DIR)
             self.dml_device_id = int(ginfo.get("dmlDeviceId", 0))
-            onnx_main = PROJECT_ROOT / "models" / "alpharenju_v6_gpu.onnx"
+            onnx_v7 = PROJECT_ROOT / "models" / "alpharenju_v7_renju_ultra.onnx"
+            onnx_main = onnx_v7 if onnx_v7.is_file() else (PROJECT_ROOT / "models" / "alpharenju_v6_gpu.onnx")
             if ginfo.get("available") and ginfo.get("backend") == "directml" and onnx_main.is_file():
                 m, meta = load_onnx_model(onnx_main, device_id=self.dml_device_id)
                 bk_src = meta.get("openingBook")
@@ -216,7 +220,8 @@ class _LocalAiBackend:
                         try:
                             from app.gpu_mcts import HybridGpuRenjuEngine
                             from app.gpu_net import load_onnx_model
-                            fs_onnx = PROJECT_ROOT / "models" / "alpharenju_v6_freestyle.onnx"
+                            fs_v7 = PROJECT_ROOT / "models" / "alpharenju_v7_freestyle_ultra.onnx"
+                            fs_onnx = fs_v7 if fs_v7.is_file() else (PROJECT_ROOT / "models" / "alpharenju_v6_freestyle.onnx")
                             if fs_onnx.is_file():
                                 fm, fmeta = load_onnx_model(fs_onnx, device_id=self.dml_device_id)
                                 bk_fs = fmeta.get("openingBook")

@@ -136,10 +136,10 @@ enum RuleMode {
 }
 
 enum AiLevel {
-  grandmaster('天元宗师', '12.6M 神经融合', 'StarDome-v6 12.6M + 24层 df-pn 追杀 · Elo 2833'),
-  master('大师深算', '12.6M 推荐', '12.6M 策略直觉 + 18层 VCF 战术校验 · 响应快'),
+  grandmaster('天元宗师', '7.0 巅峰', 'StarDome-v7 13.7M + 原生 DAG-MCTS + 32层 df-pn 追杀'),
+  master('大师深算', '7.0 推荐', 'StarDome-v7 多层树搜索 + 24层 VCF 战术校验 · 响应快'),
   proHuman('职业九段 · 拟人流', '拟人名局', '16 万局 RIFDB 职业棋谱精调 · 冠军飞刀棋风'),
-  cppFast('AlphaRenju 4.5', 'C++20 极速', '130K MixNet + df-pn VCT · 低耗电毫秒级出招'),
+  cppFast('ApexNNUE 7.0', 'C++20 极速', '88K 四向增量 NNUE + 40层 df-pn VCT · 极速低功耗'),
   standard('标准竞技', '攻守均衡', '中速深算 + 14层 VCF · 适合进阶实战练习'),
   casual('轻松休闲', '入门友好', '轻度深算 + 适度随机变化 · 适合轻松对弈');
 

@@ -171,9 +171,17 @@ class TianYuanController(QObject):
         self._gpu_factory_meta: dict[str, Any] = {}
         self._gpu_latest_path: Path = data_root / "models" / "alpharenju_v5_gpu_latest.pt"
         self._gpu_factory_path: Path | None = self._find_asset_file("alpharenju_v5_gpu_pretrained.pt")
-        self._gpu_onnx_path: Path | None = self._find_asset_file("alpharenju_v6_gpu.onnx")
+        self._gpu_onnx_path: Path | None = (
+            self._find_asset_file("alpharenju_v7_renju_ultra.onnx")
+            or self._find_asset_file("alpharenju_v6_gpu.onnx")
+        )
         self._gpu_pro_human_onnx_path: Path | None = self._find_asset_file("alpharenju_v6_pro_human.onnx")
-        self._gpu_freestyle_onnx_path: Path | None = self._find_asset_file("alpharenju_v6_freestyle.onnx")
+        self._gpu_freestyle_onnx_path: Path | None = (
+            self._find_asset_file("alpharenju_v7_freestyle_ultra.onnx")
+            or self._find_asset_file("alpharenju_v6_freestyle.onnx")
+        )
+        self._ponder_stop_evt = threading.Event()
+        self._ponder_thread: threading.Thread | None = None
         self._cpu_state_cache: dict[str, Any] = {}
         self._load_initial_models(fast_boot=True)
         # Pre-seed cached Elo for zero-flicker Frame 1 when GPU backend is enabled
@@ -225,6 +233,7 @@ class TianYuanController(QObject):
         self._ai_candidates: list[dict[str, Any]] = []
         self._hint_move: dict[str, int] | None = None
         self._ai_req_id = 0
+        p_m = f"{self._gpu_param_count / 1e6:.1f}M" if self._gpu_param_count >= 1_000_000 else "29.1M"
         self._telemetry: dict[str, Any] = {
             "depth": "-",
             "nodes": "0",
@@ -239,9 +248,9 @@ class TianYuanController(QObject):
             "movesLeft": "-",
             "bookHit": False,
             "learnMsg": (
-                f"AlphaRenju 6.5 GPU ({self._gpu_info.get('name', 'CUDA')} · 12.6M 职业融合 · Elo {self._latest_elo}) 已就绪"
+                f"AlphaRenju 7.0 Apex ({self._gpu_info.get('name', 'GPU')} · {p_m} StarDome-v7 · Elo {self._latest_elo}) 已就绪"
                 if (self.is_gpu_active() or self._gpu_warming) else
-                f"AlphaRenju 4.5 CPU MixNet (Elo {self._latest_elo} · 8重开局书 {self._book_entries} 条) 已就绪"
+                f"ApexNNUE 7.0 CPU 引擎 (Elo {self._latest_elo} · 8重开局书 {self._book_entries} 条) 已就绪"
             ),
         }
 
@@ -366,6 +375,22 @@ class TianYuanController(QObject):
         else:
             self.engine.v4_init_gen0(1, 0xA1FA40001234)
         self._apply_model_dict(latest, rebuild_hof=not fast_boot)
+        # Load Clean-Room Dual-Rule Incremental ApexNNUE-v7 (~707 KB -> 80K+ NPS pure CPU fallback!)
+        nnue_p = self._find_asset_file("apex_nnue_v7.bin")
+        if nnue_p is not None:
+            try:
+                self.engine.nnue_load_file(nnue_p)
+            except Exception:
+                pass
+        doe_bk_p = self._find_asset_file("mobile_opening_book.json")
+        if doe_bk_p is not None:
+            try:
+                bk_entries = json.loads(doe_bk_p.read_text(encoding="utf-8"))
+                if isinstance(bk_entries, list) and len(bk_entries) > self.engine.book_size():
+                    self.engine.book_import(bk_entries)
+                    self._book_entries = self.engine.book_size()
+            except Exception:
+                pass
         if not fast_boot:
             self._load_golden_anchor()
 
@@ -545,12 +570,14 @@ class TianYuanController(QObject):
                 self._snapshot_cpu_view()
             if self.is_gpu_active():
                 self._apply_gpu_view()
+                p_m = f"{self._gpu_param_count / 1e6:.1f}M"
+                arch_tag = "StarDome-v7 Apex" if self._gpu_param_count > 16_000_000 else "StarDome-v6"
                 self._lab_status_line = (
-                    f"AlphaRenju 6.5 GPU ({self._gpu_info.get('name', 'CUDA')} · {self._gpu_info.get('precision', 'BF16')}) 就绪 · "
-                    f"12.6M 职业融合 StarDome-v6 + {self._gpu_anchor_count} 局 73M 锚点 · Elo {self._latest_elo}。"
+                    f"AlphaRenju 7.0 Apex ({self._gpu_info.get('name', 'GPU')} · {self._gpu_info.get('precision', 'FP16')}) 就绪 · "
+                    f"{p_m} {arch_tag} + C++20 原生 DAG-MCTS · Elo {self._latest_elo}。"
                 )
                 self._telemetry["learnMsg"] = (
-                    f"AlphaRenju 6.5 GPU ({self._gpu_info.get('name', 'CUDA')} · 12.6M 职业融合 · Elo {self._latest_elo}) 已就绪"
+                    f"AlphaRenju 7.0 Apex ({self._gpu_info.get('name', 'GPU')} · {p_m} {arch_tag} · Elo {self._latest_elo}) 已就绪"
                 )
             # Cache GPU metadata so next startup paints accurate header on Frame 1 (<0.7s)!
             try:
@@ -630,7 +657,11 @@ class TianYuanController(QObject):
                 return None
             backend = str(self._gpu_info.get("backend", "cpu"))
             try:
-                fs_onnx = self._gpu_freestyle_onnx_path or self._find_asset_file("alpharenju_v6_freestyle.onnx")
+                fs_onnx = (
+                    self._gpu_freestyle_onnx_path
+                    or self._find_asset_file("alpharenju_v7_freestyle_ultra.onnx")
+                    or self._find_asset_file("alpharenju_v6_freestyle.onnx")
+                )
                 if backend == "directml" and fs_onnx is not None:
                     fs_m, fs_meta = load_onnx_model(
                         fs_onnx,
@@ -641,7 +672,10 @@ class TianYuanController(QObject):
                         self.engine.book_merge(bk_fs)
                     self._gpu_freestyle_engine = HybridGpuRenjuEngine(self.engine, fs_m, "directml", warm_cudnn=False)
                     return self._gpu_freestyle_engine
-                fs_pt = self._find_asset_file("alpharenju_v6_freestyle.pt")
+                fs_pt = (
+                    self._find_asset_file("alpharenju_v7_freestyle_ultra.pt")
+                    or self._find_asset_file("alpharenju_v6_freestyle.pt")
+                )
                 if fs_pt is not None:
                     fs_m, fs_meta = load_gpu_checkpoint(fs_pt, "cuda")
                     bk_fs = fs_meta.get("openingBook")
@@ -1255,16 +1289,17 @@ class TianYuanController(QObject):
                 self.stopTraining()
             if self.is_gpu_active():
                 self._apply_gpu_view()
+                p_m = f"{self._gpu_param_count / 1e6:.1f}M"
                 self._lab_status_line = (
-                    f"已切换至 AlphaRenju 6.5 GPU ({self._gpu_info.get('name', 'CUDA')} · 12.6M 职业融合 16通道 · Elo {self._latest_elo})。"
+                    f"已切换至 AlphaRenju 7.0 Apex ({self._gpu_info.get('name', 'GPU')} · {p_m} StarDome-v7 + 原生 DAG-MCTS · Elo {self._latest_elo})。"
                 )
-                self.toast.emit(f"已启用 RTX 显卡加速：{self._gpu_info.get('name', 'CUDA')} (AlphaRenju 6.5 GPU)", "good")
+                self.toast.emit(f"已启用 GPU 加速：{self._gpu_info.get('name', 'GPU')} (AlphaRenju 7.0 Apex)", "good")
             else:
                 self._apply_cpu_view()
                 self._lab_status_line = (
-                    f"已切换至 AlphaRenju 4.5 CPU 引擎 (130K MixNet · Elo {self._latest_elo})。"
+                    f"已切换至 ApexNNUE 7.0 CPU 引擎 (四向增量 NNUE + 40层 df-pn · Elo {self._latest_elo})。"
                 )
-                self.toast.emit("已切换至纯 CPU 引擎 (AlphaRenju 4.5)", "info")
+                self.toast.emit("已切换至纯 CPU 引擎 (ApexNNUE 7.0)", "info")
             self.gpuChanged.emit()
             self.labChanged.emit()
             self.arenaChanged.emit()
@@ -1684,7 +1719,12 @@ class TianYuanController(QObject):
 
         if search_val_black is None:
             if self.is_gpu_active() and self._gpu_engine is not None:
-                wb, wd, ww = self._gpu_engine.eval_wdl(self._grid, self._turn, renju)
+                ev_eng = self._gpu_engine
+                if not renju:
+                    fs_e = self._ensure_gpu_freestyle()
+                    if fs_e is not None:
+                        ev_eng = fs_e
+                wb, wd, ww = ev_eng.eval_wdl(self._grid, self._turn, renju)
             else:
                 wb, wd, ww = self.engine.eval_wdl(self._grid, len(self._moves), self._turn, renju, 0)
             self._wdl_black, self._wdl_draw, self._wdl_white = wb, wd, ww
@@ -1918,8 +1958,58 @@ class TianYuanController(QObject):
     # ------------------------------------------------------------------
     # AI Asynchronous Scheduling & Protocol AI Decisions
     # ------------------------------------------------------------------
+    def _stop_pondering(self) -> None:
+        self._ponder_stop_evt.set()
+        if self._gpu_engine is not None:
+            self._gpu_engine.request_stop()
+        if self._gpu_freestyle_engine is not None:
+            self._gpu_freestyle_engine.request_stop()
+        t = self._ponder_thread
+        if t is not None and t.is_alive() and t is not threading.current_thread():
+            t.join(timeout=0.15)
+        self._ponder_thread = None
+
+    def _start_pondering(self) -> None:
+        """Silent Opponent-Turn Pondering: gently pre-warms C++20 MCTS tree while human thinks!"""
+        if not self.is_gpu_active() or self._ai_thinking or self._game_over:
+            return
+        if self._game_mode != "pvai" or self._protocol_phase != "normal" or len(self._moves) < 2:
+            return
+        if self._turn != self._human_color:
+            return
+        renju = self.is_renju_forbidden_active()
+        exact5 = (self._rule_preset == "swap2_gomoku")
+        target = self._gpu_engine if renju else (self._gpu_freestyle_engine or self._gpu_engine)
+        if target is None or not getattr(target, "use_native_mcts", False):
+            return
+        self._stop_pondering()
+        self._ponder_stop_evt.clear()
+        grid_snap = list(self._grid)
+        mc_snap = len(self._moves)
+        turn_snap = self._turn
+        style_code = PLAY_STYLE_CODES.get(str(self._options.get("playStyle", "sharp")), 1)
+        req_snap = self._ai_req_id
+
+        def _ponder_worker() -> None:
+            try:
+                target.clear_stop()
+                for _ in range(18):
+                    if self._ponder_stop_evt.is_set() or self._ai_req_id != req_snap or self._ai_thinking:
+                        break
+                    done = target.ponder_step(grid_snap, mc_snap, turn_snap, renju, exact5, style_code, max_batches=2)
+                    if done <= 0:
+                        break
+                    if self._ponder_stop_evt.wait(0.065):
+                        break
+            except Exception:
+                pass
+
+        self._ponder_thread = threading.Thread(target=_ponder_worker, name="renju-ponder", daemon=True)
+        self._ponder_thread.start()
+
     def _cancel_ai_work(self) -> None:
         self._ai_req_id += 1
+        self._ponder_stop_evt.set()
         self.engine.request_stop()
         if self._gpu_engine is not None:
             self._gpu_engine.request_stop()
@@ -1979,7 +2069,10 @@ class TianYuanController(QObject):
             if self._cricket_running:
                 self._launch_ai_search(delay_ms=18)
         elif self._game_mode == "pvai" and self._turn != self._human_color:
+            self._stop_pondering()
             self._launch_ai_search(delay_ms=45)
+        elif self._game_mode == "pvai" and self._turn == self._human_color:
+            QTimer.singleShot(180, self._start_pondering)
 
     def _ai_do_rif_place3(self) -> None:
         if self._protocol_phase != "rif_place3" or self._game_over:

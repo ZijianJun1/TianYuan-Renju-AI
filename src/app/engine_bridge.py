@@ -147,6 +147,19 @@ class RenjuTrainProgressC(ctypes.Structure):
     ]
 
 
+class RenjuMctsStatsC(ctypes.Structure):
+    _fields_ = [
+        ("root_visits", ctypes.c_int32),
+        ("reused_visits", ctypes.c_int32),
+        ("cache_hits", ctypes.c_int32),
+        ("cache_misses", ctypes.c_int32),
+        ("vcf_probes", ctypes.c_int32),
+        ("vcf_terminals", ctypes.c_int32),
+        ("max_tree_depth", ctypes.c_int32),
+        ("total_nodes", ctypes.c_int32),
+    ]
+
+
 class RenjuSprtResultC(ctypes.Structure):
     _fields_ = [
         ("pairs", ctypes.c_int32),
@@ -273,6 +286,47 @@ class RenjuEngine:
         if hasattr(L, "renju_get_tactical_hotspots"):
             L.renju_get_tactical_hotspots.argtypes = [i8p, ctypes.c_int32, ctypes.c_int32, i32p, ctypes.c_int32]
             L.renju_get_tactical_hotspots.restype = ctypes.c_int32
+        if hasattr(L, "renju_solve_vcf_ex"):
+            L.renju_solve_vcf_ex.argtypes = [i8p, ctypes.c_int32, ctypes.c_int32, ctypes.c_int32, ctypes.c_int32, ctypes.c_int32, i32p, i32p, ctypes.c_int32]
+            L.renju_solve_vcf_ex.restype = ctypes.c_int32
+        if hasattr(L, "renju_solve_dfpn_vct_ex"):
+            L.renju_solve_dfpn_vct_ex.argtypes = [i8p, ctypes.c_int32, ctypes.c_int32, ctypes.c_int32, ctypes.c_int32, ctypes.c_int32, i32p, i32p, ctypes.c_int32]
+            L.renju_solve_dfpn_vct_ex.restype = ctypes.c_int32
+        if hasattr(L, "renju_mcts_create"):
+            L.renju_mcts_create.argtypes = [ctypes.c_int32]
+            L.renju_mcts_create.restype = ctypes.c_int32
+            L.renju_mcts_destroy.argtypes = [ctypes.c_int32]
+            L.renju_mcts_reset.argtypes = [ctypes.c_int32, ctypes.c_int32]
+            L.renju_mcts_begin.argtypes = [
+                ctypes.c_int32, i8p, ctypes.c_int32, ctypes.c_int32,
+                ctypes.c_int32, ctypes.c_int32, ctypes.c_int32, ctypes.c_uint64,
+                ctypes.c_int32, ctypes.c_int32, ctypes.c_double, ctypes.c_double, ctypes.c_int32,
+            ]
+            L.renju_mcts_begin.restype = ctypes.c_int32
+            L.renju_mcts_filter_root.argtypes = [ctypes.c_int32, i32p, ctypes.c_int32, i32p, ctypes.c_int32]
+            L.renju_mcts_collect_batch.argtypes = [ctypes.c_int32, ctypes.c_int32, ctypes.c_int32, fp, i8p]
+            L.renju_mcts_collect_batch.restype = ctypes.c_int32
+            L.renju_mcts_submit_batch.argtypes = [ctypes.c_int32, ctypes.c_int32, fp, fp, fp]
+            L.renju_mcts_should_extend.argtypes = [ctypes.c_int32]
+            L.renju_mcts_should_extend.restype = ctypes.c_int32
+            L.renju_mcts_extract.argtypes = [
+                ctypes.c_int32, ctypes.c_int32,
+                ctypes.POINTER(RenjuSearchResultC), ctypes.POINTER(RenjuMctsStatsC),
+            ]
+            L.renju_encode_boards_16.argtypes = [i8p, i8p, ctypes.c_int32, ctypes.c_int32, ctypes.c_int32, fp]
+        if hasattr(L, "renju_nnue_load_file"):
+            L.renju_nnue_load_file.argtypes = [ctypes.c_char_p]
+            L.renju_nnue_load_file.restype = ctypes.c_int32
+            L.renju_nnue_load_bytes.argtypes = [ctypes.c_void_p, ctypes.c_int32]
+            L.renju_nnue_load_bytes.restype = ctypes.c_int32
+            L.renju_nnue_is_loaded.argtypes = [ctypes.c_int32]
+            L.renju_nnue_is_loaded.restype = ctypes.c_int32
+            L.renju_nnue_eval.argtypes = [i8p, ctypes.c_int32, ctypes.c_int32, dp, fp]
+            L.renju_nnue_search.argtypes = [
+                i8p, ctypes.c_int32, ctypes.c_int32, ctypes.c_int32, ctypes.c_int32, ctypes.c_int32,
+                ctypes.c_int32, ctypes.c_int32, ctypes.c_int32, ctypes.c_int32,
+                ctypes.c_int32, ctypes.c_int32, ctypes.c_int32, ctypes.POINTER(RenjuSearchResultC),
+            ]
 
         L.renju_analyze_game.argtypes = [
             i32p, i32p, i32p, ctypes.c_int32, ctypes.c_int32, ctypes.c_int32, ctypes.c_int32,
@@ -407,6 +461,29 @@ class RenjuEngine:
         )
         return out
 
+    def nnue_load_file(self, path: str | Path) -> int:
+        if not hasattr(self._lib, "renju_nnue_load_file"):
+            return 0
+        raw = Path(path).read_bytes()
+        buf = (ctypes.c_uint8 * len(raw)).from_buffer_copy(raw)
+        return int(self._lib.renju_nnue_load_bytes(buf, len(raw)))
+
+    def nnue_is_loaded(self, renju_rule: bool = True) -> bool:
+        if not hasattr(self._lib, "renju_nnue_is_loaded"):
+            return False
+        return bool(self._lib.renju_nnue_is_loaded(1 if renju_rule else 0))
+
+    def nnue_eval(self, grid: list[int] | Any, turn: int, renju_rule: bool = True) -> tuple[tuple[float, float, float], Any]:
+        import numpy as np  # type: ignore
+
+        wdl = (ctypes.c_double * 3)()
+        pol = np.empty((CELLS,), dtype=np.float32)
+        self._lib.renju_nnue_eval(
+            self._to_grid_c(grid), int(turn), 1 if renju_rule else 0,
+            wdl, pol.ctypes.data_as(ctypes.POINTER(ctypes.c_float)),
+        )
+        return (float(wdl[0]), float(wdl[1]), float(wdl[2])), pol
+
     def find_immediate_batch_np(
         self, grids_i8_2d: Any, turns_i8_1d: Any, forbs_i8_2d: Any | None = None, renju_rule: bool = True
     ) -> tuple[Any, Any, Any]:
@@ -433,7 +510,30 @@ class RenjuEngine:
             out_blk.ctypes.data_as(ctypes.POINTER(ctypes.c_int32)),
             out_cnt.ctypes.data_as(ctypes.POINTER(ctypes.c_int32)),
         )
-        return out_win, out_blk, out_cnt
+        return out
+
+    def nnue_load_file(self, path: str | Path) -> int:
+        if not hasattr(self._lib, "renju_nnue_load_file"):
+            return 0
+        raw = Path(path).read_bytes()
+        buf = (ctypes.c_uint8 * len(raw)).from_buffer_copy(raw)
+        return int(self._lib.renju_nnue_load_bytes(buf, len(raw)))
+
+    def nnue_is_loaded(self, renju_rule: bool = True) -> bool:
+        if not hasattr(self._lib, "renju_nnue_is_loaded"):
+            return False
+        return bool(self._lib.renju_nnue_is_loaded(1 if renju_rule else 0))
+
+    def nnue_eval(self, grid: list[int] | Any, turn: int, renju_rule: bool = True) -> tuple[tuple[float, float, float], Any]:
+        import numpy as np  # type: ignore
+
+        wdl = (ctypes.c_double * 3)()
+        pol = np.empty((CELLS,), dtype=np.float32)
+        self._lib.renju_nnue_eval(
+            self._to_grid_c(grid), int(turn), 1 if renju_rule else 0,
+            wdl, pol.ctypes.data_as(ctypes.POINTER(ctypes.c_float)),
+        )
+        return (float(wdl[0]), float(wdl[1]), float(wdl[2])), pol_win, out_blk, out_cnt
 
     def book_lookup(self, grid: list[int] | Any, turn: int, renju_rule: bool = True) -> tuple[bool, int, float, int]:
         pos = ctypes.c_int32(-1)
@@ -588,21 +688,187 @@ class RenjuEngine:
     # ------------------------------------------------------------------
     # Clock-Aware Deep Search, df-pn VCT/VCF & Live Telemetry
     # ------------------------------------------------------------------
-    def solve_vcf(self, grid: list[int], attacker: int, renju_rule: bool, max_plies: int = 16, max_nodes: int = 40000) -> list[tuple[int, int]]:
-        out_r = (ctypes.c_int32 * 24)()
-        out_c = (ctypes.c_int32 * 24)()
-        n = int(self._lib.renju_solve_vcf(
-            self._to_grid_c(grid), attacker, 1 if renju_rule else 0, max_plies, max_nodes, out_r, out_c, 24
-        ))
+    def solve_vcf(
+        self, grid: list[int], attacker: int, renju_rule: bool, max_plies: int = 16, max_nodes: int = 40000, exact_five_only: bool = False
+    ) -> list[tuple[int, int]]:
+        out_r = (ctypes.c_int32 * 32)()
+        out_c = (ctypes.c_int32 * 32)()
+        if hasattr(self._lib, "renju_solve_vcf_ex"):
+            n = int(self._lib.renju_solve_vcf_ex(
+                self._to_grid_c(grid), attacker, 1 if renju_rule else 0, 1 if exact_five_only else 0,
+                max_plies, max_nodes, out_r, out_c, 32,
+            ))
+        else:
+            n = int(self._lib.renju_solve_vcf(
+                self._to_grid_c(grid), attacker, 1 if renju_rule else 0, max_plies, max_nodes, out_r, out_c, 32
+            ))
         return [(int(out_r[i]), int(out_c[i])) for i in range(n)]
 
-    def solve_dfpn_vct(self, grid: list[int], attacker: int, renju_rule: bool, max_plies: int = 18, max_nodes: int = 50000) -> list[tuple[int, int]]:
-        out_r = (ctypes.c_int32 * 24)()
-        out_c = (ctypes.c_int32 * 24)()
-        n = int(self._lib.renju_solve_dfpn_vct(
-            self._to_grid_c(grid), attacker, 1 if renju_rule else 0, max_plies, max_nodes, out_r, out_c, 24
-        ))
+    def solve_dfpn_vct(
+        self, grid: list[int], attacker: int, renju_rule: bool, max_plies: int = 24, max_nodes: int = 65000, exact_five_only: bool = False
+    ) -> list[tuple[int, int]]:
+        out_r = (ctypes.c_int32 * 32)()
+        out_c = (ctypes.c_int32 * 32)()
+        if hasattr(self._lib, "renju_solve_dfpn_vct_ex"):
+            n = int(self._lib.renju_solve_dfpn_vct_ex(
+                self._to_grid_c(grid), attacker, 1 if renju_rule else 0, 1 if exact_five_only else 0,
+                max_plies, max_nodes, out_r, out_c, 32,
+            ))
+        else:
+            n = int(self._lib.renju_solve_dfpn_vct(
+                self._to_grid_c(grid), attacker, 1 if renju_rule else 0, max_plies, max_nodes, out_r, out_c, 32
+            ))
         return [(int(out_r[i]), int(out_c[i])) for i in range(n)]
+
+    # ------------------------------------------------------------------
+    # AlphaRenju 7.0 Apex: Native C++20 Batched DAG-MCTS + 8-Fold NN Cache
+    # ------------------------------------------------------------------
+    def has_native_mcts(self) -> bool:
+        return hasattr(self._lib, "renju_mcts_create")
+
+    def mcts_create(self, cache_pow2: int = 16) -> int:
+        return int(self._lib.renju_mcts_create(int(cache_pow2)))
+
+    def mcts_destroy(self, handle: int) -> None:
+        if handle > 0 and hasattr(self._lib, "renju_mcts_destroy"):
+            self._lib.renju_mcts_destroy(int(handle))
+
+    def mcts_reset(self, handle: int, clear_cache: bool = False) -> None:
+        if handle > 0:
+            self._lib.renju_mcts_reset(int(handle), 1 if clear_cache else 0)
+
+    def mcts_begin(
+        self,
+        handle: int,
+        grid: list[int] | Any,
+        move_count: int,
+        turn: int,
+        renju_rule: bool,
+        exact_five_only: bool,
+        freestyle_stm: bool,
+        model_sig: int,
+        style_code: int = 1,
+        root_width: int = 20,
+        c_puct: float = 1.60,
+        fpu_reduction: float = 0.22,
+        enable_tree_vcf: bool = True,
+    ) -> int:
+        return int(self._lib.renju_mcts_begin(
+            int(handle),
+            self._to_grid_c(grid),
+            int(move_count),
+            int(turn),
+            1 if renju_rule else 0,
+            1 if exact_five_only else 0,
+            1 if freestyle_stm else 0,
+            ctypes.c_uint64(model_sig & 0xFFFFFFFFFFFFFFFF),
+            int(style_code),
+            int(root_width),
+            float(c_puct),
+            float(fpu_reduction),
+            1 if enable_tree_vcf else 0,
+        ))
+
+    def mcts_filter_root(
+        self, handle: int, allowed_moves: list[int] | None, inject_moves: list[int] | None
+    ) -> None:
+        a_arr = (ctypes.c_int32 * len(allowed_moves))(*allowed_moves) if allowed_moves else None
+        i_arr = (ctypes.c_int32 * len(inject_moves))(*inject_moves) if inject_moves else None
+        self._lib.renju_mcts_filter_root(
+            int(handle),
+            a_arr,
+            len(allowed_moves) if allowed_moves else 0,
+            i_arr,
+            len(inject_moves) if inject_moves else 0,
+        )
+
+    def mcts_collect_batch_np(
+        self, handle: int, max_batch: int, max_total_steps: int, out_x16_f32: Any, out_turns_i8: Any
+    ) -> int:
+        return int(self._lib.renju_mcts_collect_batch(
+            int(handle),
+            int(max_batch),
+            int(max_total_steps),
+            out_x16_f32.ctypes.data_as(ctypes.POINTER(ctypes.c_float)),
+            out_turns_i8.ctypes.data_as(ctypes.POINTER(ctypes.c_int8)),
+        ))
+
+    def mcts_submit_batch_np(
+        self, handle: int, batch_n: int, pol_probs_f32: Any, wdl_black_f32: Any, moves_left_f32: Any
+    ) -> None:
+        import numpy as np  # type: ignore
+
+        p = np.ascontiguousarray(pol_probs_f32, dtype=np.float32)
+        w = np.ascontiguousarray(wdl_black_f32, dtype=np.float32)
+        m = np.ascontiguousarray(moves_left_f32, dtype=np.float32)
+        self._lib.renju_mcts_submit_batch(
+            int(handle),
+            int(batch_n),
+            p.ctypes.data_as(ctypes.POINTER(ctypes.c_float)),
+            w.ctypes.data_as(ctypes.POINTER(ctypes.c_float)),
+            m.ctypes.data_as(ctypes.POINTER(ctypes.c_float)),
+        )
+
+    def mcts_should_extend(self, handle: int) -> bool:
+        return bool(self._lib.renju_mcts_should_extend(int(handle)))
+
+    def mcts_extract(self, handle: int, jitter: int = 0) -> tuple[RenjuSearchResultC, dict[str, int]]:
+        res = RenjuSearchResultC()
+        st = RenjuMctsStatsC()
+        self._lib.renju_mcts_extract(int(handle), int(jitter), ctypes.byref(res), ctypes.byref(st))
+        stats = {
+            "rootVisits": int(st.root_visits),
+            "reusedVisits": int(st.reused_visits),
+            "cacheHits": int(st.cache_hits),
+            "cacheMisses": int(st.cache_misses),
+            "vcfProbes": int(st.vcf_probes),
+            "vcfTerminals": int(st.vcf_terminals),
+            "maxTreeDepth": int(st.max_tree_depth),
+            "totalNodes": int(st.total_nodes),
+        }
+        return res, stats
+
+    def encode_boards_16_cpp(self, grids_i8_2d: Any, turns_i8_1d: Any, renju_rule: bool, freestyle_stm: bool) -> Any:
+        import numpy as np  # type: ignore
+
+        g = np.ascontiguousarray(grids_i8_2d, dtype=np.int8)
+        if g.ndim == 1:
+            g = g[None, :]
+        t = np.ascontiguousarray(turns_i8_1d, dtype=np.int8).reshape(-1)
+        b = int(g.shape[0])
+        out = np.empty((b, 16, 15, 15), dtype=np.float32)
+        self._lib.renju_encode_boards_16(
+            g.ctypes.data_as(ctypes.POINTER(ctypes.c_int8)),
+            t.ctypes.data_as(ctypes.POINTER(ctypes.c_int8)),
+            b,
+            1 if renju_rule else 0,
+            1 if freestyle_stm else 0,
+            out.ctypes.data_as(ctypes.POINTER(ctypes.c_float)),
+        )
+        return out
+
+    def nnue_load_file(self, path: str | Path) -> int:
+        if not hasattr(self._lib, "renju_nnue_load_file"):
+            return 0
+        raw = Path(path).read_bytes()
+        buf = (ctypes.c_uint8 * len(raw)).from_buffer_copy(raw)
+        return int(self._lib.renju_nnue_load_bytes(buf, len(raw)))
+
+    def nnue_is_loaded(self, renju_rule: bool = True) -> bool:
+        if not hasattr(self._lib, "renju_nnue_is_loaded"):
+            return False
+        return bool(self._lib.renju_nnue_is_loaded(1 if renju_rule else 0))
+
+    def nnue_eval(self, grid: list[int] | Any, turn: int, renju_rule: bool = True) -> tuple[tuple[float, float, float], Any]:
+        import numpy as np  # type: ignore
+
+        wdl = (ctypes.c_double * 3)()
+        pol = np.empty((CELLS,), dtype=np.float32)
+        self._lib.renju_nnue_eval(
+            self._to_grid_c(grid), int(turn), 1 if renju_rule else 0,
+            wdl, pol.ctypes.data_as(ctypes.POINTER(ctypes.c_float)),
+        )
+        return (float(wdl[0]), float(wdl[1]), float(wdl[2])), pol
 
     def get_tactical_hotspots(self, grid: list[int], color: int, renju_rule: bool, max_out: int = 8) -> list[int]:
         if not hasattr(self._lib, "renju_get_tactical_hotspots"):

@@ -41,8 +41,8 @@ constexpr int MAX_VAL_REPLAY = 48000;
 constexpr int MAX_POL_REPLAY = 28000;
 constexpr int MAX_HARD_BANK  = 4096;
 constexpr int MAX_HOF_SIZE   = 12;
-constexpr int MAX_BOOK_SIZE  = 24000;
-constexpr int BOOK_MAX_PLY   = 16;
+constexpr int MAX_BOOK_SIZE  = 96000;
+constexpr int BOOK_MAX_PLY   = 24;
 
 constexpr int DR[4] = {0, 1, 1, 1};
 constexpr int DC[4] = {1, 0, 1, -1};

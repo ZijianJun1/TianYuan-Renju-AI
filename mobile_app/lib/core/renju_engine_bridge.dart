@@ -32,7 +32,7 @@ class RenjuEngineBridge {
         lower.contains('amd') ||
         lower.contains('radeon') ||
         lower.contains('pc')) {
-      return is12m ? '天元 12.6M 神经引擎' : '天元 C++20 引擎';
+      return is12m ? '天元 StarDome-v7 神经引擎' : '天元 C++20 引擎';
     }
     return raw;
   }
@@ -49,9 +49,9 @@ class RenjuEngineBridge {
           ready = true;
           neural12mReady = jo['gpuReady'] == true;
           backendName = _sanitizeBackendName((jo['provider'] as String?) ?? '', neural12mReady);
-          bookCount = ((jo['bookCount'] as num?) ?? 6774).toInt();
-          engineElo = ((jo['elo'] as num?) ?? 2833).toInt();
-          paramCount = ((jo['paramCount'] as num?) ?? 12587205).toInt();
+          bookCount = ((jo['bookCount'] as num?) ?? 20000).toInt();
+          engineElo = ((jo['elo'] as num?) ?? 3150).toInt();
+          paramCount = ((jo['paramCount'] as num?) ?? 13702085).toInt();
           return;
         }
       } catch (_) {

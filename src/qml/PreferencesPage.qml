@@ -86,10 +86,10 @@ RowLayout {
 
                 ColumnLayout {
                     Layout.fillWidth: true; spacing: 4
-                    OpalText { text: "天元旗舰场景 · 星愿 Opal 2.5 液态玻璃同步生效"; font.weight: Font.DemiBold; size: 15 }
+                    OpalText { text: "天元旗舰场景 · 液态玻璃主题画廊"; font.weight: Font.DemiBold; size: 15 }
                     OpalText {
                         Layout.fillWidth: true; size: 12; color: ink.secondary; wrapMode: Text.Wrap
-                        text: "四套场景主题全面接入 macOS Tahoe 液态玻璃、顶部灵动岛、PingFang SC 几何字体与动态背景，零重启热切换不断局。"
+                        text: "四套场景主题全面接入流体液态玻璃、顶部灵动岛、深浅色平滑过渡与动态场景背景，零重启热切换不断局。"
                     }
                 }
 
@@ -102,8 +102,8 @@ RowLayout {
                         model: [
                             {
                                 id: "opal",
-                                name: "欧泊 · 极简苹果",
-                                sub: "macOS Tahoe 液态玻璃 · 澄澈通透",
+                                name: "欧泊 · 极简白",
+                                sub: "天元液态玻璃 · 澄澈通透",
                                 defaultAccent: "blue",
                                 skyTop: "#edf4ff", skyMid: "#f7f8fc", skyBot: "#e9efff",
                                 miniCard: "#ffffff", miniRail: "#e6edf8", miniAccent: "#007aff",
@@ -268,25 +268,18 @@ RowLayout {
                 }
 
                 OpalText { text: "明暗模式"; size: 13; color: ink.secondary; font.weight: Font.DemiBold }
-                RowLayout {
-                    spacing: 8
-                    Repeater {
-                        model: ["auto", "light", "dark"]
-                        delegate: OpalButton {
-                            required property string modelData
-                            required property int index
-                            objectName: "opalMode" + index
-                            active: app.options.mode === modelData
-                            text: ["自动 / 跟随主题", "浅色", "深色"][index]
-                            onClicked: app.setOption("mode", modelData)
-                        }
-                    }
+                OpalTabs {
+                    Layout.preferredWidth: Math.min(360, column.width)
+                    labels: ["自动 / 跟随主题", "浅色模式", "深色模式"]
+                    current: ({ auto: 0, light: 1, dark: 2 })[app.options.mode] !== undefined
+                             ? ({ auto: 0, light: 1, dark: 2 })[app.options.mode] : 0
+                    onChosen: function(i) { app.setOption("mode", ["auto", "light", "dark"][i]) }
                 }
 
                 OpalText { text: "强调色"; size: 13; color: ink.secondary; font.weight: Font.DemiBold }
                 Flow {
                     Layout.fillWidth: true
-                    spacing: 8
+                    spacing: 10
                     Repeater {
                         model: [
                             { id: "blue",     name: "海蓝", swatch: "#007aff" },
@@ -301,32 +294,39 @@ RowLayout {
                             required property var modelData
                             readonly property bool chosen: app.options.accent === modelData.id
                             implicitHeight: 34
-                            implicitWidth: swRow.implicitWidth + 24
+                            implicitWidth: swRow.implicitWidth + 28
+                            padding: 0
                             hoverEnabled: true
                             onClicked: app.setOption("accent", modelData.id)
-                            scale: down && !ink.reduced ? 0.97 : 1.0
+                            scale: down && !ink.reduced ? 0.96 : 1.0
                             Behavior on scale { enabled: !ink.reduced; NumberAnimation { duration: 100; easing.type: Easing.OutCubic } }
                             background: Rectangle {
                                 radius: 17
                                 color: swPill.chosen ? ink.selected : (swPill.hovered ? ink.hover : ink.card)
                                 border.width: swPill.chosen ? 1.5 : 1
                                 border.color: swPill.chosen ? ink.accent : ink.hair
-                                Behavior on color { ColorAnimation { duration: 110 } }
+                                Behavior on color { ColorAnimation { duration: 130 } }
+                                Behavior on border.color { ColorAnimation { duration: 130 } }
                             }
-                            contentItem: Row {
-                                id: swRow
-                                anchors.centerIn: parent
-                                spacing: 7
-                                Rectangle {
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    width: 10; height: 10; radius: 5; color: swPill.modelData.swatch
-                                }
-                                OpalText {
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    text: swPill.modelData.name
-                                    size: 13
-                                    color: swPill.chosen ? ink.link : ink.title
-                                    font.weight: swPill.chosen ? Font.DemiBold : Font.Medium
+                            contentItem: Item {
+                                Row {
+                                    id: swRow
+                                    anchors.centerIn: parent
+                                    spacing: 8
+                                    Rectangle {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        width: 10; height: 10; radius: 5
+                                        color: swPill.modelData.swatch
+                                        border.width: 0.6
+                                        border.color: Qt.rgba(1, 1, 1, ink.dark ? 0.30 : 0.45)
+                                    }
+                                    OpalText {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        text: swPill.modelData.name
+                                        size: 13
+                                        color: swPill.chosen ? ink.link : ink.title
+                                        font.weight: swPill.chosen ? Font.DemiBold : Font.Medium
+                                    }
                                 }
                             }
                         }
@@ -508,7 +508,7 @@ RowLayout {
                         id: engCol
                         anchors { fill: parent; margins: 14 }
                         spacing: 14
-                        OpalText { text: "AlphaRenju 6.5 GPU × C++20 引擎算力配置"; size: 13; font.weight: Font.DemiBold; color: ink.secondary }
+                        OpalText { text: "AlphaRenju 7.0 Apex × C++20 引擎算力配置"; size: 13; font.weight: Font.DemiBold; color: ink.secondary }
 
                         RowLayout {
                             Layout.fillWidth: true; spacing: 12
@@ -583,7 +583,7 @@ RowLayout {
                             ColumnLayout {
                                 Layout.fillWidth: true; Layout.minimumWidth: 0; spacing: 2
                                 OpalText { Layout.fillWidth: true; text: "AI 主动棋风偏好 (先手权与追杀度)" }
-                                OpalText { Layout.fillWidth: true; text: "锐利强攻优先抢占先手、触发 24 层 df-pn 连杀追击，杜绝消极单防"; size: 11.5; color: ink.secondary; wrapMode: Text.Wrap }
+                                OpalText { Layout.fillWidth: true; text: "锐利强攻优先抢占先手、触发 40 层 df-pn 连杀追击，杜绝消极单防"; size: 11.5; color: ink.secondary; wrapMode: Text.Wrap }
                             }
                             OpalTabs {
                                 Layout.preferredWidth: 246
@@ -616,19 +616,13 @@ RowLayout {
 
                         RowLayout {
                             Layout.fillWidth: true; spacing: 14
-                            Rectangle {
-                                width: 54; height: 54; radius: 15
-                                gradient: Gradient {
-                                    GradientStop { position: 0.0; color: "#f6b84b" }
-                                    GradientStop { position: 1.0; color: "#c97a00" }
-                                }
-                                border.width: 1; border.color: "#55ffffff"
-                                OpalText { anchors.centerIn: parent; text: "天"; size: 26; font.weight: Font.Bold; color: "#141008" }
+                            TianYuanEmblem {
+                                size: 54
                             }
                             ColumnLayout {
                                 Layout.fillWidth: true; spacing: 3
                                 OpalText { text: "天元 · 国际连珠 AI"; size: 20; font.weight: Font.DemiBold }
-                                OpalText { text: "Opal 2.5 Tahoe 前端架构 · AlphaRenju 7.0 Apex × ApexNNUE-v7 双核引擎"; size: 12.5; color: ink.secondary }
+                                OpalText { text: "AlphaRenju 7.0 Apex × ApexNNUE-v7 双核引擎 · 液态玻璃交互"; size: 12.5; color: ink.secondary }
                             }
                         }
 
@@ -650,7 +644,7 @@ RowLayout {
                                 delegate: ColumnLayout {
                                     Layout.fillWidth: true; Layout.minimumWidth: 0; spacing: 2
                                     OpalText { text: modelData.k; size: 11.5; color: ink.secondary }
-                                    OpalText { text: modelData.v; size: 12.5; font.weight: Font.Medium; Layout.fillWidth: true }
+                                    OpalText { text: modelData.v; size: 12.5; font.weight: Font.Medium; Layout.fillWidth: true; wrapMode: Text.Wrap }
                                 }
                             }
                         }

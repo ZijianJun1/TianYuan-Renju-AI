@@ -60,14 +60,8 @@ Rectangle {
         visible: !pane.slim
         anchors { left: parent.left; right: parent.right; top: parent.top; leftMargin: 15; rightMargin: 14; topMargin: 52 }
         spacing: 10
-        Rectangle {
-            width: 32; height: 32; radius: 9
-            gradient: Gradient {
-                GradientStop { position: 0.0; color: "#f6b84b" }
-                GradientStop { position: 1.0; color: "#c97a00" }
-            }
-            border.width: 0.8; border.color: "#44ffffff"
-            OpalText { anchors.centerIn: parent; text: "天"; size: 15.5; font.weight: Font.Bold; color: "#141008" }
+        TianYuanEmblem {
+            size: 34
         }
         ColumnLayout {
             Layout.fillWidth: true; Layout.minimumWidth: 0; spacing: 1

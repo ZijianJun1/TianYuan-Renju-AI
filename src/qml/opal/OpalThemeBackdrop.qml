@@ -13,7 +13,9 @@ Item {
     // 1. StarSea Deep Cosmos + Static Seamless Radial Aurora + Pure-GPU Twinkling Starfield
     Item {
         anchors.fill: parent
-        visible: backdrop.theme === "starsea"
+        opacity: backdrop.theme === "starsea" ? 1.0 : 0.0
+        visible: opacity > 0.01
+        Behavior on opacity { enabled: !ink.reduced; NumberAnimation { duration: 360; easing.type: Easing.InOutCubic } }
 
         Rectangle {
             anchors.fill: parent
@@ -82,8 +84,10 @@ Item {
     // 2. Sakura Spring Sky + Static Seamless Radial Sun Glow + Pure-GPU Drifting Petals
     Item {
         anchors.fill: parent
-        visible: backdrop.theme === "sakura"
+        opacity: backdrop.theme === "sakura" ? 1.0 : 0.0
+        visible: opacity > 0.01
         clip: true
+        Behavior on opacity { enabled: !ink.reduced; NumberAnimation { duration: 360; easing.type: Easing.InOutCubic } }
 
         Rectangle {
             anchors.fill: parent
@@ -175,7 +179,9 @@ Item {
     // 3. Monochrome Architectural Minimalist Day / Night Wash
     Item {
         anchors.fill: parent
-        visible: backdrop.theme === "monochrome"
+        opacity: backdrop.theme === "monochrome" ? 1.0 : 0.0
+        visible: opacity > 0.01
+        Behavior on opacity { enabled: !ink.reduced; NumberAnimation { duration: 360; easing.type: Easing.InOutCubic } }
 
         Rectangle {
             anchors.fill: parent

@@ -503,12 +503,20 @@ ApplicationWindow {
                 clip: true
                 layer.enabled: arrivalAnim.running
 
-                NumberAnimation {
+                ParallelAnimation {
                     id: arrivalAnim
-                    target: pageHost; property: "opacity"
-                    from: 0.58; to: 1.0
-                    duration: ink.duration(180)
-                    easing.type: Easing.BezierSpline; easing.bezierCurve: ink.appleBezier
+                    NumberAnimation {
+                        target: pageHost; property: "opacity"
+                        from: 0.45; to: 1.0
+                        duration: ink.duration(220)
+                        easing.type: Easing.BezierSpline; easing.bezierCurve: ink.appleBezier
+                    }
+                    NumberAnimation {
+                        target: pageHost; property: "anchors.topMargin"
+                        from: 8; to: 0
+                        duration: ink.duration(220)
+                        easing.type: Easing.BezierSpline; easing.bezierCurve: ink.appleBezier
+                    }
                 }
 
                 ArenaPage { anchors.fill: parent; visible: desk.page === 0 }

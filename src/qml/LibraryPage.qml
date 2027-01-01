@@ -9,8 +9,46 @@ Item {
     property bool starOnly: false
     property string catFilter: "all" // "all" | "pro" | "mine"
     property var ctxRecord: null
+    property var pendingDeleteRec: null
     readonly property int curMoves: app.arenaInfo ? (app.arenaInfo.moveCount || 0) : 0
     readonly property bool compactLib: width < 960
+
+    function askDelete(rec) {
+        if (!rec) return
+        pendingDeleteRec = rec
+        delConfirmSheet.open()
+    }
+
+    OpalSheet {
+        id: delConfirmSheet
+        width: Math.min(390, libPage.width - 48)
+        implicitHeight: delCol.implicitHeight + 40
+        ColumnLayout {
+            id: delCol
+            anchors { fill: parent; margins: 20 }
+            spacing: 14
+            OpalText { text: "确认删除此棋谱？"; size: 17; font.weight: Font.DemiBold }
+            OpalText {
+                Layout.fillWidth: true; wrapMode: Text.Wrap; size: 13; color: ink.secondary
+                text: libPage.pendingDeleteRec
+                      ? ("即将永久删除「" + libPage.pendingDeleteRec.blackName + " vs " + libPage.pendingDeleteRec.whiteName + "」（共 " + libPage.pendingDeleteRec.moveCount + " 手），此操作不可撤销。")
+                      : ""
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Item { Layout.fillWidth: true }
+                OpalButton { text: "取消"; onClicked: delConfirmSheet.close() }
+                OpalButton {
+                    text: "确认删除"; danger: true
+                    onClicked: {
+                        if (libPage.pendingDeleteRec) app.deleteRecord(libPage.pendingDeleteRec.id)
+                        libPage.pendingDeleteRec = null
+                        delConfirmSheet.close()
+                    }
+                }
+            }
+        }
+    }
 
     OpalContextMenu {
         id: recCtxMenu
@@ -21,7 +59,7 @@ Item {
             else if (aid === "star") app.toggleRecordStar(rec.id)
             else if (aid === "sgf") app.exportRecordSgfDialog(rec.id)
             else if (aid === "poster") app.exportRecordPosterDialog(rec.id)
-            else if (aid === "delete") app.deleteRecord(rec.id)
+            else if (aid === "delete") libPage.askDelete(rec)
         }
     }
 
@@ -250,7 +288,7 @@ Item {
                     }
                     OpalButton {
                         glyph: "trash"; quiet: true; danger: true; hint: "删除记录"
-                        onClicked: app.deleteRecord(modelData.id)
+                        onClicked: libPage.askDelete(recCard.modelData)
                     }
                 }
             }

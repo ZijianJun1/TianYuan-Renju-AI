@@ -18,7 +18,7 @@ Rectangle {
     readonly property real innerH: Math.max(1.0, height - pad * 2.0)
     readonly property real segW: innerW / count
     readonly property real maxIdx: Math.max(0.0, count - 1.0)
-    readonly property real maxRubberBandPx: 10.0
+    readonly property real maxRubberBandPx: 3.0
     readonly property bool useShader: !ink.opaque && GraphicsInfo.api !== GraphicsInfo.Software
 
     // Lift z while droplet blooms/drags so crystal overhang floats cleanly above neighboring rows
@@ -460,16 +460,16 @@ Rectangle {
             id: dropletWrap
             readonly property real rawT: tabs.clampVal(tabs.lensVal, 0.0, 1.0)
             readonly property real popT: ink.reduced ? rawT : tabs.easeOutBack(rawT)
-            readonly property real limitIdx: tabs.clampVal(tabs.maxRubberBandPx / Math.max(tabs.segW, 1.0), 0.10, 0.28)
-            readonly property real clampedPos: tabs.clampVal(tabs.pos, -limitIdx * 1.15, tabs.maxIdx + limitIdx * 1.15)
-            readonly property real baseW: tabs.segW + Math.min(20.0, tabs.segW * 0.16) * popT
-            readonly property real baseH: tabs.innerH + 14.0 * popT
-            readonly property real dropW: baseW * tabs.jellyScaleX
+            readonly property real limitIdx: tabs.clampVal(tabs.maxRubberBandPx / Math.max(tabs.segW, 1.0), 0.02, 0.08)
+            readonly property real clampedPos: tabs.clampVal(tabs.pos, -limitIdx, tabs.maxIdx + limitIdx)
+            readonly property real baseW: tabs.segW + Math.min(10.0, tabs.segW * 0.08) * popT
+            readonly property real baseH: tabs.innerH + 10.0 * popT
+            readonly property real dropW: Math.min(tabs.innerW + 6.0, baseW * tabs.jellyScaleX)
             readonly property real dropH: baseH * tabs.jellyScaleY
-            readonly property real centerX: (clampedPos + 0.5) * tabs.segW + tabs.jellyLagPx * 0.8
+            readonly property real centerX: (clampedPos + 0.5) * tabs.segW + tabs.jellyLagPx * 0.65
             visible: rawT > 0.01 && tabs.labels.length > 0
             z: 99
-            x: centerX - dropW * 0.5
+            x: tabs.clampVal(centerX - dropW * 0.5, -3.0, tabs.innerW + 3.0 - dropW)
             y: (tabs.innerH - dropH) * 0.5
             width: dropW
             height: dropH

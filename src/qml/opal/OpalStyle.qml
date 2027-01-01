@@ -37,70 +37,80 @@ QtObject {
         if (sceneTheme === "starsea") return "星海 · 原生"
         if (sceneTheme === "sakura") return "晴空樱花"
         if (sceneTheme === "monochrome") return dark ? "素简 · 暮夜" : "素简 · 白昼"
-        return "欧泊 · 极简苹果"
+        return "欧泊 · 极简白"
     }
 
-    // Surfaces & elevation hierarchy harmonized across all 4 flagship themes (WCAG AA >= 4.5:1)
-    readonly property color surface: {
+    // Surfaces & elevation hierarchy harmonized across all 4 flagship themes with silky dark/light & theme transitions!
+    property color surface: {
         if (sceneTheme === "starsea") return dark ? "#0b1120" : "#eef4ff"
         if (sceneTheme === "sakura") return dark ? "#1b1218" : "#fff5f8"
         if (sceneTheme === "monochrome") return dark ? "#101012" : "#f4f4f6"
         return dark ? "#18181b" : "#f7f8fc"
     }
-    readonly property color base: {
+    Behavior on surface { enabled: !style.reduced; ColorAnimation { duration: 300; easing.type: Easing.InOutCubic } }
+    property color base: {
         if (sceneTheme === "starsea") return dark ? "#10192e" : "#f8fbff"
         if (sceneTheme === "sakura") return dark ? "#241820" : "#fffafc"
         if (sceneTheme === "monochrome") return dark ? "#17171a" : "#fafafa"
         return dark ? "#222227" : "#ffffff"
     }
-    readonly property color card: {
+    Behavior on base { enabled: !style.reduced; ColorAnimation { duration: 300; easing.type: Easing.InOutCubic } }
+    property color card: {
         if (sceneTheme === "starsea") return dark ? "#14203a" : "#ffffff"
         if (sceneTheme === "sakura") return dark ? "#291c25" : "#ffffff"
         if (sceneTheme === "monochrome") return dark ? "#1c1c20" : "#ffffff"
         return dark ? "#232329" : "#ffffff"
     }
-    readonly property color elevated: {
+    Behavior on card { enabled: !style.reduced; ColorAnimation { duration: 300; easing.type: Easing.InOutCubic } }
+    property color elevated: {
         if (sceneTheme === "starsea") return dark ? "#1b2a4a" : "#ffffff"
         if (sceneTheme === "sakura") return dark ? "#33222e" : "#ffffff"
         if (sceneTheme === "monochrome") return dark ? "#242429" : "#ffffff"
         return dark ? "#2c2c33" : "#ffffff"
     }
-    readonly property color glassTint: {
+    Behavior on elevated { enabled: !style.reduced; ColorAnimation { duration: 300; easing.type: Easing.InOutCubic } }
+    property color glassTint: {
         if (sceneTheme === "starsea") return dark ? "#121f3a" : "#ecf3ff"
         if (sceneTheme === "sakura") return dark ? "#271822" : "#fff0f5"
         if (sceneTheme === "monochrome") return dark ? "#19191d" : "#f3f3f5"
         return dark ? "#23242b" : "#f6f8fd"
     }
-    readonly property color title: {
+    Behavior on glassTint { enabled: !style.reduced; ColorAnimation { duration: 300; easing.type: Easing.InOutCubic } }
+    property color title: {
         if (sceneTheme === "starsea") return dark ? "#f1f6ff" : "#13203b"
         if (sceneTheme === "sakura") return dark ? "#fff2f7" : "#2c1622"
         if (sceneTheme === "monochrome") return dark ? "#f4f4f6" : "#141416"
         return dark ? "#f5f5f7" : "#1d1d1f"
     }
-    readonly property color secondary: {
+    Behavior on title { enabled: !style.reduced; ColorAnimation { duration: 260; easing.type: Easing.InOutCubic } }
+    property color secondary: {
         if (sceneTheme === "starsea") return dark ? "#9ab0d6" : "#4a5f88"
         if (sceneTheme === "sakura") return dark ? "#c9a4b7" : "#785366"
         if (sceneTheme === "monochrome") return dark ? "#a1a1aa" : "#5a5a62"
         return dark ? "#a8a8b3" : "#63636c"
     }
-    readonly property color muted: {
+    Behavior on secondary { enabled: !style.reduced; ColorAnimation { duration: 260; easing.type: Easing.InOutCubic } }
+    property color muted: {
         if (sceneTheme === "starsea") return dark ? "#6f86b0" : "#6d80a6"
         if (sceneTheme === "sakura") return dark ? "#9c788b" : "#9c7286"
         if (sceneTheme === "monochrome") return dark ? "#767680" : "#80808a"
         return dark ? "#7a7a88" : "#868694"
     }
-    readonly property color hair: {
+    Behavior on muted { enabled: !style.reduced; ColorAnimation { duration: 260; easing.type: Easing.InOutCubic } }
+    property color hair: {
         if (sceneTheme === "starsea") return dark ? "#288cb8ff" : "#1b1c488a"
         if (sceneTheme === "sakura") return dark ? "#2aff9ec2" : "#20d65c8c"
         if (sceneTheme === "monochrome") return dark ? "#22ffffff" : "#18141418"
         return dark ? "#22ffffff" : "#160c1425"
     }
-    readonly property color wash: {
+    Behavior on hair { enabled: !style.reduced; ColorAnimation { duration: 260; easing.type: Easing.InOutCubic } }
+    property color wash: {
         if (sceneTheme === "starsea") return dark ? "#187cb2ff" : "#0e1d4c96"
         if (sceneTheme === "sakura") return dark ? "#18ff96bc" : "#0ec44b7a"
         if (sceneTheme === "monochrome") return dark ? "#14ffffff" : "#0b141418"
         return dark ? "#14ffffff" : "#0b0c1426"
     }
+    Behavior on wash { enabled: !style.reduced; ColorAnimation { duration: 260; easing.type: Easing.InOutCubic } }
     readonly property color hover: {
         if (sceneTheme === "starsea") return dark ? "#287cb2ff" : "#1620529e"
         if (sceneTheme === "sakura") return dark ? "#26ff96bc" : "#16c44b7a"

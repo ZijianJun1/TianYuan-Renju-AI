@@ -166,13 +166,25 @@ def main() -> None:
     write_wav(AUDIO_DIR / "chime.wav", synth_tick())
     print(f"Generated 11 acoustic WAV files in {AUDIO_DIR}")
 
-    old_ico = PROJECT_ROOT / "backup_v1" / "app" / "app.ico"
-    if not old_ico.is_file():
-        old_ico = PROJECT_ROOT / "app" / "app.ico"
-    if old_ico.is_file():
-        ICON_DIR.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(old_ico, ICON_DIR / "tianyuan.ico")
-        print(f"Prepared icon: {ICON_DIR / 'tianyuan.ico'}")
+    # Sync bespoke Obsidian & Champagne-Gold Renju emblem icon from mobile app and build crisp multi-res ICO!
+    ICON_DIR.mkdir(parents=True, exist_ok=True)
+    mob_png = PROJECT_ROOT / "mobile_app" / "assets" / "icon" / "tianyuan_icon.png"
+    dst_png = ICON_DIR / "tianyuan_icon.png"
+    if mob_png.is_file():
+        shutil.copy2(mob_png, dst_png)
+    if dst_png.is_file():
+        try:
+            from PIL import Image  # type: ignore
+
+            im = Image.open(dst_png).convert("RGBA")
+            im.save(
+                ICON_DIR / "tianyuan.ico",
+                format="ICO",
+                sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)],
+            )
+            print(f"Generated multi-res Obsidian emblem icon: {ICON_DIR / 'tianyuan.ico'}")
+        except Exception as exc:
+            print(f"WARN: PIL icon build skipped ({exc}); keeping existing tianyuan.ico")
 
     bake_glass_shader()
 

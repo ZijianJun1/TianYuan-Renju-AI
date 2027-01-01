@@ -15,7 +15,7 @@ OpalSheet {
     property int selIdx: 0
 
     readonly property var quickCommands: [
-        { title: "热切换主题：欧泊 · 极简苹果", sub: "macOS Tahoe 液态玻璃 · 澄澈通透", group: "主题切换", glyph: "sparkles", kbd: "", action: () => { app.setOption("sceneTheme", "opal"); app.setOption("mode", "auto"); app.setOption("accent", "blue"); desk.showNotice("已热切换至「欧泊 · 极简苹果」", "good") } },
+        { title: "热切换主题：欧泊 · 极简白", sub: "天元液态玻璃 · 澄澈通透", group: "主题切换", glyph: "sparkles", kbd: "", action: () => { app.setOption("sceneTheme", "opal"); app.setOption("mode", "auto"); app.setOption("accent", "blue"); desk.showNotice("已热切换至「欧泊 · 极简白」", "good") } },
         { title: "热切换主题：星海 · 原生", sub: "深邃星穹极光 · 闪烁星辰玻璃", group: "主题切换", glyph: "sparkles", kbd: "", action: () => { app.setOption("sceneTheme", "starsea"); app.setOption("mode", "auto"); app.setOption("accent", "blue"); desk.showNotice("已热切换至「星海 · 原生」", "good") } },
         { title: "热切换主题：晴空樱花", sub: "京都春晴飘樱 · 柔粉奶霜透光", group: "主题切换", glyph: "sparkles", kbd: "", action: () => { app.setOption("sceneTheme", "sakura"); app.setOption("mode", "auto"); app.setOption("accent", "rose"); desk.showNotice("已热切换至「晴空樱花」", "good") } },
         { title: "热切换主题：素简 · 昼夜", sub: "画廊黑白极简 · 随昼夜自动换幕", group: "主题切换", glyph: "sparkles", kbd: "", action: () => { app.setOption("sceneTheme", "monochrome"); app.setOption("mode", "auto"); app.setOption("accent", "graphite"); desk.showNotice("已热切换至「素简 · 昼夜」", "good") } },

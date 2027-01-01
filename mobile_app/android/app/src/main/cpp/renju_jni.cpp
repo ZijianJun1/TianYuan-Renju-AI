@@ -107,6 +107,27 @@ Java_com_tianyuan_renju_tianyuan_1mobile_RenjuNativeBridge_nativeImportBook(
 }
 
 JNIEXPORT jint JNICALL
+Java_com_tianyuan_renju_tianyuan_1mobile_RenjuNativeBridge_nativeMergeBook(
+    JNIEnv* env, jclass, jlongArray keys, jintArray pos, jintArray visits, jdoubleArray scores
+) {
+    if (!keys || !pos || !visits || !scores) return 0;
+    jsize n = env->GetArrayLength(keys);
+    if (n <= 0) return 0;
+    jlong* kp = env->GetLongArrayElements(keys, nullptr);
+    jint* pp = env->GetIntArrayElements(pos, nullptr);
+    jint* vp = env->GetIntArrayElements(visits, nullptr);
+    jdouble* sp = env->GetDoubleArrayElements(scores, nullptr);
+    std::vector<uint64_t> uk(n);
+    for (jsize i = 0; i < n; ++i) uk[i] = static_cast<uint64_t>(kp[i]);
+    renju_book_merge(uk.data(), pp, vp, sp, static_cast<int32_t>(n));
+    env->ReleaseLongArrayElements(keys, kp, JNI_ABORT);
+    env->ReleaseIntArrayElements(pos, pp, JNI_ABORT);
+    env->ReleaseIntArrayElements(visits, vp, JNI_ABORT);
+    env->ReleaseDoubleArrayElements(scores, sp, JNI_ABORT);
+    return renju_book_size();
+}
+
+JNIEXPORT jint JNICALL
 Java_com_tianyuan_renju_tianyuan_1mobile_RenjuNativeBridge_nativeBookSize(JNIEnv*, jclass) {
     return renju_book_size();
 }
@@ -232,6 +253,20 @@ Java_com_tianyuan_renju_tianyuan_1mobile_RenjuNativeBridge_nativeSolveTactical(
     }
     jintArray arr = env->NewIntArray(static_cast<jsize>(buf.size()));
     env->SetIntArrayRegion(arr, 0, static_cast<jsize>(buf.size()), buf.data());
+    return arr;
+}
+
+JNIEXPORT jintArray JNICALL
+Java_com_tianyuan_renju_tianyuan_1mobile_RenjuNativeBridge_nativeGetTacticalHotspots(
+    JNIEnv* env, jclass, jbyteArray grid, jint color, jint renjuRule, jint maxOut
+) {
+    jbyte* gp = env->GetByteArrayElements(grid, nullptr);
+    int cap = (maxOut > 0 && maxOut <= 24) ? maxOut : 8;
+    int32_t out_pos[24]{};
+    int32_t cnt = renju_get_tactical_hotspots(reinterpret_cast<const int8_t*>(gp), color, renjuRule, out_pos, cap);
+    env->ReleaseByteArrayElements(grid, gp, JNI_ABORT);
+    jintArray arr = env->NewIntArray(cnt);
+    if (cnt > 0) env->SetIntArrayRegion(arr, 0, cnt, out_pos);
     return arr;
 }
 

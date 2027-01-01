@@ -218,6 +218,7 @@ RENJU_API void renju_book_clear(void);
 RENJU_API int32_t renju_book_size(void);
 RENJU_API int32_t renju_book_export(uint64_t* out_keys, int32_t* out_best_pos, int32_t* out_visits, double* out_scores, int32_t max_entries);
 RENJU_API void renju_book_import(const uint64_t* keys, const int32_t* best_pos, const int32_t* visits, const double* scores, int32_t count);
+RENJU_API void renju_book_merge(const uint64_t* keys, const int32_t* best_pos, const int32_t* visits, const double* scores, int32_t count);
 RENJU_API int32_t renju_book_lookup(const int8_t* grid, int32_t turn, int32_t renju_rule, int32_t* out_pos, double* out_score, int32_t* out_visits);
 RENJU_API void renju_book_record(const int8_t* grid, int32_t turn, int32_t renju_rule, int32_t pos, double score);
 
@@ -262,6 +263,14 @@ RENJU_API int32_t renju_solve_dfpn_vct(
     int32_t* out_pv_r,
     int32_t* out_pv_c,
     int32_t max_pv
+);
+
+RENJU_API int32_t renju_get_tactical_hotspots(
+    const int8_t* grid,
+    int32_t color,
+    int32_t renju_rule,
+    int32_t* out_pos,
+    int32_t max_out
 );
 
 // Game Analysis
@@ -313,6 +322,23 @@ RENJU_API void renju_v4_distill_batch(
     double* out_aux_loss
 );
 
+RENJU_API void renju_v4_distill_batch_rule(
+    const int8_t* grids_flat,
+    const int32_t* turns,
+    const float* wdl_black3,
+    const int32_t* pol_pos10,
+    const float* pol_prob10,
+    int32_t count,
+    int32_t renju_rule,
+    double lr,
+    int32_t grad_steps,
+    int32_t record_book,
+    int32_t num_threads,
+    double* out_val_loss,
+    double* out_pol_loss,
+    double* out_aux_loss
+);
+
 RENJU_API void renju_v4_eval_distill_batch(
     int32_t slot,
     const int8_t* grids_flat,
@@ -321,6 +347,21 @@ RENJU_API void renju_v4_eval_distill_batch(
     const int32_t* pol_pos10,
     const float* pol_prob10,
     int32_t count,
+    double* out_val_ce,
+    double* out_pol_ce,
+    double* out_top1_acc,
+    double* out_top3_acc
+);
+
+RENJU_API void renju_v4_eval_distill_batch_rule(
+    int32_t slot,
+    const int8_t* grids_flat,
+    const int32_t* turns,
+    const float* wdl_black3,
+    const int32_t* pol_pos10,
+    const float* pol_prob10,
+    int32_t count,
+    int32_t renju_rule,
     double* out_val_ce,
     double* out_pol_ce,
     double* out_top1_acc,

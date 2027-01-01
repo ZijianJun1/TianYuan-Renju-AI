@@ -11,7 +11,7 @@ This project builds upon and gratefully acknowledges the following open-source l
 - **NumPy** — Licensed under BSD-3-Clause.
 
 ## Research & Training Data Acknowledgments
-- **KataGomo / ModelScope 73M Renju Distillation Dataset** (`sigmoid/katago-gomoku-distill-2025.5`): Used as offline distillation supervision for our 12.6M StarDome-v6 GPU and 130K MixNet CPU networks.
+- **KataGomo / ModelScope 73M Renju & Freestyle Distillation Datasets** (`sigmoid/katago-gomoku-distill-2025.5`, `renju15x` & `fs15x_label28b`): Used as offline distillation supervision for our dual-specialist 12.6M StarDome-v6 GPU and 130K MixNet CPU networks.
 - **RIFDB (Renju International Federation Game Database)**: Public tournament records used to curate classic professional games and train the optional `职业九段·拟人名局流` style checkpoint.
 - **Algorithmic Inspiration**: Rapfi (MixNet + DOE opening expansion), KataGomo (WDL + moves-left multi-head architecture), and Stockfish Fishtest (pentanomial SPRT evaluation methodology).
 

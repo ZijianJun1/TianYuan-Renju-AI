@@ -24,6 +24,7 @@ bundled_models = [
     "pro_classics_300.json",
     "alpharenju_v6_gpu.onnx",
     "alpharenju_v6_pro_human.onnx",
+    "alpharenju_v6_freestyle.onnx",
 ]
 model_datas = [
     (str(project_root / "models" / fname), "models")

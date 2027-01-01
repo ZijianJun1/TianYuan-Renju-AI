@@ -26,9 +26,9 @@ from .gpu_net import (
 _DIRS = ((0, 1), (1, 0), (1, 1), (1, -1))
 
 
-def _check_win_fast(grid: Any, r: int, c: int, color: int, renju_rule: bool) -> bool:
+def _check_win_fast(grid: Any, r: int, c: int, color: int, renju_rule: bool, exact_five_only: bool = False) -> bool:
     """Instant O(1) win check after placing stone of `color` at (r, c)."""
-    exact = renju_rule and color == BLACK
+    exact = (renju_rule and color == BLACK) or exact_five_only
     for dr, dc in _DIRS:
         cnt = 1
         rr, cc = r + dr, c + dc
@@ -51,7 +51,7 @@ def _check_win_fast(grid: Any, r: int, c: int, color: int, renju_rule: bool) -> 
 
 
 def _find_immediate_wins_and_blocks(
-    grid: Any, turn: int, renju_rule: bool, forb_map: Any | None = None
+    grid: Any, turn: int, renju_rule: bool, forb_map: Any | None = None, exact_five_only: bool = False
 ) -> tuple[list[int], list[int]]:
     """Return (own_immediate_wins, opp_immediate_wins_to_block) in <0.15ms."""
     opp = WHITE if turn == BLACK else BLACK
@@ -83,13 +83,13 @@ def _find_immediate_wins_and_blocks(
         if touch_own:
             if not (renju_rule and turn == BLACK and forb_map is not None and forb_map[pos] > 0):
                 grid[pos] = turn
-                if _check_win_fast(grid, r, c, turn, renju_rule):
+                if _check_win_fast(grid, r, c, turn, renju_rule, exact_five_only):
                     own_wins.append(pos)
                 grid[pos] = EMPTY
         if touch_opp:
             if not (renju_rule and opp == BLACK and forb_map is not None and forb_map[pos] > 0):
                 grid[pos] = opp
-                if _check_win_fast(grid, r, c, opp, renju_rule):
+                if _check_win_fast(grid, r, c, opp, renju_rule, exact_five_only):
                     # Check if turn can legally play here to block!
                     if not (renju_rule and turn == BLACK and forb_map is not None and forb_map[pos] > 0):
                         opp_wins.append(pos)
@@ -188,7 +188,8 @@ def _eval_batch_gpu(
     import torch.nn.functional as F  # type: ignore
 
     in_ch = int(getattr(model, "in_channels", 8))
-    x = encode_boards_gpu(grids_np, turns_np, forb_np, device, in_channels=in_ch)
+    is_stm = (str(getattr(model, "wdl_mode", "black")) == "stm")
+    x = encode_boards_gpu(grids_np, turns_np, None if is_stm else forb_np, device, in_channels=in_ch, freestyle_stm=is_stm)
     B = x.shape[0]
     B_pad = _pad_bucket(B)
     if B_pad > B:
@@ -221,16 +222,25 @@ def _eval_batch_gpu(
             inv = 1.0 / len(syms)
             pol_l, wdl_l, ml = pol_acc * inv, wdl_acc * inv, ml_acc * inv
 
-        # Mask occupied cells & Black forbidden cells
+        # Mask occupied cells (& Black forbidden cells in Renju mode only)
         occ = (x[:, 2].flatten(1) < 0.5)
-        forb_mask = (x[:, 3].flatten(1) > 0.5) & (x[:, 4].flatten(1) > 0.5)
-        illegal = occ | forb_mask
+        if is_stm:
+            illegal = occ
+        else:
+            forb_mask = (x[:, 3].flatten(1) > 0.5) & (x[:, 4].flatten(1) > 0.5)
+            illegal = occ | forb_mask
         pol_l = pol_l.float().masked_fill(illegal, -1e9)
         pol_p = F.softmax(pol_l, dim=1)
         wdl_p = F.softmax(wdl_l.float(), dim=1)
         ml_f = ml.float()
 
-    return pol_p.cpu().numpy(), wdl_p.cpu().numpy(), ml_f.cpu().numpy()
+    pol_np = pol_p.cpu().numpy()
+    wdl_np = wdl_p.cpu().numpy()
+    if is_stm:
+        is_w = np.asarray(turns_np, dtype=np.int8).reshape(-1) == WHITE
+        if np.any(is_w):
+            wdl_np[is_w] = wdl_np[is_w][:, [2, 1, 0]]
+    return pol_np, wdl_np, ml_f.cpu().numpy()
 
 
 # ---------------------------------------------------------------------------
@@ -319,6 +329,7 @@ class HybridGpuRenjuEngine:
         style_code: int = 1,
         jitter: int = 0,
         use_book: bool = True,
+        exact_five_only: bool = False,
     ) -> dict[str, Any]:
         import numpy as np  # type: ignore
 
@@ -397,7 +408,7 @@ class HybridGpuRenjuEngine:
             forb_np = self.cpp.get_all_forbidden_batch_np(g_np[None, :], 1)[0] if renju_rule else np.zeros(CELLS, dtype=np.int8)
 
             # 2. Instant Tactical Shield: immediate 5-in-a-row win!
-            own_wins, opp_wins = _find_immediate_wins_and_blocks(g_np, color, renju_rule, forb_np)
+            own_wins, opp_wins = _find_immediate_wins_and_blocks(g_np, color, renju_rule, forb_np, exact_five_only)
             if own_wins:
                 bp = own_wins[0]
                 wdl = (0.995, 0.0, 0.005) if color == BLACK else (0.005, 0.0, 0.995)
@@ -415,11 +426,11 @@ class HybridGpuRenjuEngine:
                      "winProb": wdl[0] + 0.5 * wdl[1], "policyPrior": 1.0, "threatOwn": 1.0, "pv": [coord_to_str(bp // N, bp % N)]}
                 ])
 
-            # 4. 8-Fold Canonical Opening Book hit (early opening, zero-jitter)
-            if use_book and renju_rule and jitter == 0 and move_count <= 14 and not opp_wins:
+            # 4. 8-Fold Canonical Opening Book hit (isolated by renju_rule Zobrist flag -> supports BOTH Renju & Freestyle!)
+            if use_book and jitter == 0 and move_count <= 14 and not opp_wins:
                 hit, bpos, bsc, bvis = self.cpp.book_lookup(grid, color, renju_rule)
                 if hit and bvis >= 3 and bsc >= 0.34 and 0 <= bpos < CELLS and g_np[bpos] == EMPTY:
-                    if not (color == BLACK and forb_np[bpos] > 0):
+                    if not (renju_rule and color == BLACK and forb_np[bpos] > 0):
                         wdl = self.eval_wdl(grid, color, renju_rule)
                         return _finish(bpos, wdl, 34.0, bvis, 1, 7, [bpos], [
                             {"r": bpos // N, "c": bpos % N, "coord": coord_to_str(bpos // N, bpos % N),
@@ -433,7 +444,12 @@ class HybridGpuRenjuEngine:
                     vcf_pv = self.cpp.solve_vcf(grid, color, renju_rule, max_plies=vcf_plies, max_nodes=32000)
                     if vcf_pv:
                         bp = vcf_pv[0][0] * N + vcf_pv[0][1]
-                        if g_np[bp] == EMPTY and not (renju_rule and color == BLACK and forb_np[bp] > 0):
+                        valid_vcf = g_np[bp] == EMPTY and not (renju_rule and color == BLACK and forb_np[bp] > 0)
+                        if valid_vcf and exact_five_only and not renju_rule and len(vcf_pv) == 1:
+                            g_np[bp] = color
+                            valid_vcf = _check_win_fast(g_np, bp // N, bp % N, color, False, True)
+                            g_np[bp] = EMPTY
+                        if valid_vcf:
                             wdl = (0.992, 0.0, 0.008) if color == BLACK else (0.008, 0.0, 0.992)
                             pv_pos = [r * N + c for r, c in vcf_pv]
                             return _finish(bp, wdl, float(len(pv_pos)), 256, len(pv_pos), 3, pv_pos, [
@@ -445,7 +461,12 @@ class HybridGpuRenjuEngine:
                     vct_pv = self.cpp.solve_dfpn_vct(grid, color, renju_rule, max_plies=min(vct_plies, 18), max_nodes=48000)
                     if vct_pv:
                         bp = vct_pv[0][0] * N + vct_pv[0][1]
-                        if g_np[bp] == EMPTY and not (renju_rule and color == BLACK and forb_np[bp] > 0):
+                        valid_vct = g_np[bp] == EMPTY and not (renju_rule and color == BLACK and forb_np[bp] > 0)
+                        if valid_vct and exact_five_only and not renju_rule and len(vct_pv) == 1:
+                            g_np[bp] = color
+                            valid_vct = _check_win_fast(g_np, bp // N, bp % N, color, False, True)
+                            g_np[bp] = EMPTY
+                        if valid_vct:
                             wdl = (0.988, 0.0, 0.012) if color == BLACK else (0.012, 0.0, 0.988)
                             pv_pos = [r * N + c for r, c in vct_pv]
                             return _finish(bp, wdl, float(len(pv_pos)), 512, len(pv_pos), 4, pv_pos, [
@@ -482,10 +503,36 @@ class HybridGpuRenjuEngine:
                     int(m) for m in top_idx
                     if g_np[int(m)] == EMPTY and not (renju_rule and color == BLACK and forb_np[int(m)] > 0) and probs0[int(m)] > 1e-4
                 ]
+                # Inject C++20 tactical hotspots (3-3 / 4-4 / 4-3 / live-4 attack & defense points) so MCTS NEVER prunes critical tactics!
+                if move_count >= 4:
+                    for hm in self.cpp.get_tactical_hotspots(grid, color, renju_rule, max_out=8):
+                        if hm not in cand_moves and g_np[hm] == EMPTY and not (renju_rule and color == BLACK and forb_np[hm] > 0):
+                            cand_moves.append(hm)
                 if not cand_moves:
                     cand_moves = [p for p in range(CELLS) if g_np[p] == EMPTY and not (renju_rule and color == BLACK and forb_np[p] > 0)]
                 if not cand_moves:
                     return _finish(-1, (0.5, 0.0, 0.5), 0.0, 1, 1, 8, [], [])
+
+                # Root Opponent VCT Defense Shield: detect immediate opponent 3-3 / 4-3 / VCT threats & filter out suicidal moves!
+                if move_count >= 6 and vct_plies > 0 and soft_ms >= 220 and not self._stop_evt.is_set():
+                    opp_col = WHITE if color == BLACK else BLACK
+                    opp_vct = self.cpp.solve_dfpn_vct(grid, opp_col, renju_rule, max_plies=10, max_nodes=8000)
+                    if opp_vct:
+                        # Add opponent's VCT attack start squares into defense candidates
+                        for r_t, c_t in opp_vct[:3]:
+                            p_t = r_t * N + c_t
+                            if p_t not in cand_moves and g_np[p_t] == EMPTY and not (renju_rule and color == BLACK and forb_np[p_t] > 0):
+                                cand_moves.insert(0, p_t)
+                        safe_moves: list[int] = []
+                        g_chk = list(grid)
+                        for m in cand_moves[:16]:
+                            g_chk[m] = color
+                            still_dead = self.cpp.solve_dfpn_vct(g_chk, opp_col, renju_rule, max_plies=8, max_nodes=3500)
+                            g_chk[m] = EMPTY
+                            if not still_dead:
+                                safe_moves.append(m)
+                        if safe_moves:
+                            cand_moves = safe_moves
 
             p_sub = np.array([max(1e-4, float(probs0[m])) for m in cand_moves], dtype=np.float64)
             p_sub /= p_sub.sum()
@@ -563,7 +610,7 @@ class HybridGpuRenjuEngine:
                     # Check terminal 5-in-a-row for the move that created `cur`
                     if cur.parent is not None:
                         mover = WHITE if cur.turn == BLACK else BLACK
-                        if cur.move_count >= 5 and _check_win_fast(g_cur, cur.move // N, cur.move % N, mover, renju_rule):
+                        if cur.move_count >= 5 and _check_win_fast(g_cur, cur.move // N, cur.move % N, mover, renju_rule, exact_five_only):
                             cur.terminal = True
                             if mover == BLACK:
                                 cur.term_wb, cur.term_wd, cur.term_ww = 0.995, 0.0, 0.005

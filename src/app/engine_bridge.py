@@ -251,6 +251,8 @@ class RenjuEngine:
         L.renju_book_export.argtypes = [u64p, i32p, i32p, dp, ctypes.c_int32]
         L.renju_book_export.restype = ctypes.c_int32
         L.renju_book_import.argtypes = [u64p, i32p, i32p, dp, ctypes.c_int32]
+        if hasattr(L, "renju_book_merge"):
+            L.renju_book_merge.argtypes = [u64p, i32p, i32p, dp, ctypes.c_int32]
         L.renju_book_lookup.argtypes = [i8p, ctypes.c_int32, ctypes.c_int32, i32p, dp, i32p]
         L.renju_book_lookup.restype = ctypes.c_int32
         L.renju_book_record.argtypes = [i8p, ctypes.c_int32, ctypes.c_int32, ctypes.c_int32, ctypes.c_double]
@@ -268,6 +270,9 @@ class RenjuEngine:
         L.renju_solve_vcf.restype = ctypes.c_int32
         L.renju_solve_dfpn_vct.argtypes = [i8p, ctypes.c_int32, ctypes.c_int32, ctypes.c_int32, ctypes.c_int32, i32p, i32p, ctypes.c_int32]
         L.renju_solve_dfpn_vct.restype = ctypes.c_int32
+        if hasattr(L, "renju_get_tactical_hotspots"):
+            L.renju_get_tactical_hotspots.argtypes = [i8p, ctypes.c_int32, ctypes.c_int32, i32p, ctypes.c_int32]
+            L.renju_get_tactical_hotspots.restype = ctypes.c_int32
 
         L.renju_analyze_game.argtypes = [
             i32p, i32p, i32p, ctypes.c_int32, ctypes.c_int32, ctypes.c_int32, ctypes.c_int32,
@@ -293,10 +298,21 @@ class RenjuEngine:
             ctypes.c_int32, ctypes.c_double, ctypes.c_int32, ctypes.c_int32, ctypes.c_int32,
             dp, dp, dp,
         ]
+        if hasattr(L, "renju_v4_distill_batch_rule"):
+            L.renju_v4_distill_batch_rule.argtypes = [
+                i8p, i32p, fp, i32p, fp,
+                ctypes.c_int32, ctypes.c_int32, ctypes.c_double, ctypes.c_int32, ctypes.c_int32, ctypes.c_int32,
+                dp, dp, dp,
+            ]
         L.renju_v4_eval_distill_batch.argtypes = [
             ctypes.c_int32, i8p, i32p, fp, i32p, fp, ctypes.c_int32,
             dp, dp, dp, dp,
         ]
+        if hasattr(L, "renju_v4_eval_distill_batch_rule"):
+            L.renju_v4_eval_distill_batch_rule.argtypes = [
+                ctypes.c_int32, i8p, i32p, fp, i32p, fp, ctypes.c_int32, ctypes.c_int32,
+                dp, dp, dp, dp,
+            ]
         L.renju_v4_load_anchor_batch.argtypes = [
             i8p, i32p, fp, i32p, fp, ctypes.c_int32, ctypes.c_int32,
         ]
@@ -517,8 +533,8 @@ class RenjuEngine:
     def book_size(self) -> int:
         return int(self._lib.renju_book_size())
 
-    def book_export(self, max_entries: int = 4096) -> list[dict[str, Any]]:
-        n_max = max(1, min(max_entries, 12000))
+    def book_export(self, max_entries: int = 12000) -> list[dict[str, Any]]:
+        n_max = max(1, min(max_entries, 24000))
         keys = (ctypes.c_uint64 * n_max)()
         pos = (ctypes.c_int32 * n_max)()
         visits = (ctypes.c_int32 * n_max)()
@@ -534,7 +550,7 @@ class RenjuEngine:
             self.book_clear()
             return
         valid = []
-        for e in entries[:12000]:
+        for e in entries[:24000]:
             try:
                 k_val = int(e["k"], 16) if isinstance(e["k"], str) else int(e["k"])
                 valid.append((k_val, int(e["p"]), int(e["v"]), float(e["s"])))
@@ -549,6 +565,25 @@ class RenjuEngine:
         visits = (ctypes.c_int32 * n)(*[v[2] for v in valid])
         scores = (ctypes.c_double * n)(*[v[3] for v in valid])
         self._lib.renju_book_import(keys, pos, visits, scores, n)
+
+    def book_merge(self, entries: list[dict[str, Any]]) -> None:
+        if not entries or not hasattr(self._lib, "renju_book_merge"):
+            return
+        valid = []
+        for e in entries[:24000]:
+            try:
+                k_val = int(e["k"], 16) if isinstance(e["k"], str) else int(e["k"])
+                valid.append((k_val, int(e["p"]), int(e["v"]), float(e["s"])))
+            except Exception:
+                continue
+        n = len(valid)
+        if n == 0:
+            return
+        keys = (ctypes.c_uint64 * n)(*[v[0] for v in valid])
+        pos = (ctypes.c_int32 * n)(*[v[1] for v in valid])
+        visits = (ctypes.c_int32 * n)(*[v[2] for v in valid])
+        scores = (ctypes.c_double * n)(*[v[3] for v in valid])
+        self._lib.renju_book_merge(keys, pos, visits, scores, n)
 
     # ------------------------------------------------------------------
     # Clock-Aware Deep Search, df-pn VCT/VCF & Live Telemetry
@@ -568,6 +603,16 @@ class RenjuEngine:
             self._to_grid_c(grid), attacker, 1 if renju_rule else 0, max_plies, max_nodes, out_r, out_c, 24
         ))
         return [(int(out_r[i]), int(out_c[i])) for i in range(n)]
+
+    def get_tactical_hotspots(self, grid: list[int], color: int, renju_rule: bool, max_out: int = 8) -> list[int]:
+        if not hasattr(self._lib, "renju_get_tactical_hotspots"):
+            return []
+        cap = max(1, min(24, int(max_out)))
+        out = (ctypes.c_int32 * cap)()
+        n = int(self._lib.renju_get_tactical_hotspots(
+            self._to_grid_c(grid), int(color), 1 if renju_rule else 0, out, cap
+        ))
+        return [int(out[i]) for i in range(n)]
 
     def get_search_live(self) -> dict[str, Any]:
         lv = RenjuSearchLiveC()

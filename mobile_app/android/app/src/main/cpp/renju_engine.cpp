@@ -2682,6 +2682,19 @@ RENJU_API void renju_book_import(const uint64_t* keys, const int32_t* best_pos, 
     }
 }
 
+RENJU_API void renju_book_merge(const uint64_t* keys, const int32_t* best_pos, const int32_t* visits, const double* scores, int32_t count) {
+    std::lock_guard<std::mutex> lk(g_book_mtx);
+    for (int i = 0; i < count; ++i) {
+        auto it = g_book.find(keys[i]);
+        if (it == g_book.end()) {
+            if (static_cast<int>(g_book.size()) >= MAX_BOOK_SIZE) continue;
+            g_book[keys[i]] = {best_pos[i], visits[i], scores[i] * std::max(1, visits[i])};
+        } else if (visits[i] > it->second.visits) {
+            it->second = {best_pos[i], visits[i], scores[i] * std::max(1, visits[i])};
+        }
+    }
+}
+
 RENJU_API int32_t renju_book_lookup(const int8_t* grid, int32_t turn, int32_t renju_rule, int32_t* out_pos, double* out_score, int32_t* out_visits) {
     ensure_initialized();
     int pos = -1, vis = 0;
@@ -2725,6 +2738,60 @@ RENJU_API int32_t renju_solve_dfpn_vct(const int8_t* grid, int32_t attacker, int
         return n;
     }
     return 0;
+}
+
+RENJU_API int32_t renju_get_tactical_hotspots(
+    const int8_t* grid, int32_t color, int32_t renju_rule, int32_t* out_pos, int32_t max_out
+) {
+    ensure_initialized();
+    if (!grid || !out_pos || max_out <= 0) return 0;
+    int8_t copy[CELLS];
+    std::memcpy(copy, grid, CELLS);
+    const bool rr = (renju_rule != 0);
+    const int opp = opp_color(color);
+
+    struct HotItem { int pos; int score; };
+    std::vector<HotItem> items;
+    items.reserve(32);
+
+    for (int pos = 0; pos < CELLS; ++pos) {
+        if (copy[pos] != EMPTY) continue;
+        int r = pos / N, c = pos % N;
+        bool near = false;
+        for (int dr = -2; dr <= 2 && !near; ++dr) {
+            int nr = r + dr; if (nr < 0 || nr >= N) continue;
+            for (int dc = -2; dc <= 2; ++dc) {
+                int nc = c + dc; if (nc < 0 || nc >= N) continue;
+                if (copy[nr * N + nc] != EMPTY) { near = true; break; }
+            }
+        }
+        if (!near) continue;
+        if (rr && color == BLACK && get_forbidden_type_impl(copy, r, c, 0) > 0) continue;
+
+        SquareLocalSummary own = analyze_square_for_color(copy, r, c, color, rr);
+        bool opp_forb = (rr && opp == BLACK && get_forbidden_type_impl(copy, r, c, 0) > 0);
+        SquareLocalSummary foe{};
+        if (!opp_forb) foe = analyze_square_for_color(copy, r, c, opp, rr);
+
+        int sc = 0;
+        if (own.is_five) sc += 200000;
+        if (!opp_forb && foe.is_five) sc += 150000;
+        if (own.is_live4 || own.makes_43 || own.makes_double_high || own.white_forces_forb) sc += 42000;
+        if (!opp_forb && (foe.is_live4 || foe.makes_43 || foe.makes_double_high || foe.white_forces_forb)) sc += 36000;
+        if (own.rush4 > 0) sc += 6500 * own.rush4;
+        if (!opp_forb && foe.rush4 > 0) sc += 5200 * foe.rush4;
+        if (own.live3 > 0) sc += 4600 * own.live3;
+        if (!opp_forb && foe.live3 > 0) sc += 4400 * foe.live3;
+        if (own.live2 >= 2) sc += 1800;
+        if (!opp_forb && foe.live2 >= 2) sc += 1600;
+        if (sc >= 3600) {
+            items.push_back({pos, sc});
+        }
+    }
+    std::sort(items.begin(), items.end(), [](const HotItem& a, const HotItem& b) { return a.score > b.score; });
+    int n = static_cast<int>(std::min<size_t>(items.size(), static_cast<size_t>(max_out)));
+    for (int i = 0; i < n; ++i) out_pos[i] = items[i].pos;
+    return n;
 }
 
 RENJU_API void renju_get_search_live(RenjuSearchLive* out_live) {
@@ -3199,9 +3266,9 @@ RENJU_API double renju_v4_distill_game(
     return tot_loss;
 }
 
-RENJU_API void renju_v4_distill_batch(
+RENJU_API void renju_v4_distill_batch_rule(
     const int8_t* grids_flat, const int32_t* turns, const float* wdl_black3,
-    const int32_t* pol_pos10, const float* pol_prob10, int32_t count,
+    const int32_t* pol_pos10, const float* pol_prob10, int32_t count, int32_t renju_rule,
     double lr, int32_t grad_steps, int32_t record_book, int32_t num_threads,
     double* out_val_loss, double* out_pol_loss, double* out_aux_loss
 ) {
@@ -3211,6 +3278,7 @@ RENJU_API void renju_v4_distill_batch(
     if (out_aux_loss) *out_aux_loss = 0.0;
     if (!grids_flat || !turns || !wdl_black3 || !pol_pos10 || !pol_prob10 || count <= 0) return;
 
+    const bool rr = (renju_rule != 0);
     NetPtr net_snap;
     { std::lock_guard<std::mutex> nlk(g_net_mtx); net_snap = g_slots[0]; }
 
@@ -3229,7 +3297,7 @@ RENJU_API void renju_v4_distill_batch(
             const int8_t* g = grids_flat + static_cast<size_t>(i) * CELLS;
             int turn = (turns[i] == WHITE) ? WHITE : BLACK;
             BoardState st;
-            st.init_from(g, turn, true, -1);
+            st.init_from(g, turn, rr, -1);
 
             ValueFeatPack vf{};
             extract_v4_value_features(st, turn, vf);
@@ -3252,8 +3320,9 @@ RENJU_API void renju_v4_distill_batch(
             const int32_t* ppos = pol_pos10 + static_cast<size_t>(i) * 10;
             const float* pprb = pol_prob10 + static_cast<size_t>(i) * 10;
 
-            if (record_book && st.move_count >= 3 && st.move_count <= BOOK_MAX_PLY &&
-                g[7 * N + 7] == BLACK && ppos[0] >= 0 && ppos[0] < CELLS && g[ppos[0]] == EMPTY && pprb[0] >= 0.18f) {
+            bool book_ok = rr ? (st.move_count >= 3 && g[7 * N + 7] == BLACK) : (st.move_count >= 1);
+            if (record_book && book_ok && st.move_count <= BOOK_MAX_PLY &&
+                ppos[0] >= 0 && ppos[0] < CELLS && g[ppos[0]] == EMPTY && pprb[0] >= 0.18f) {
                 BookAdd ba{};
                 std::memcpy(ba.grid, g, CELLS);
                 ba.turn = turn;
@@ -3269,7 +3338,7 @@ RENJU_API void renju_v4_distill_batch(
             for (int k = 0; k < 10 && ccnt < 7; ++k) {
                 int pos = ppos[k];
                 if (pos < 0 || pos >= CELLS || g[pos] != EMPTY) continue;
-                if (turn == BLACK && get_forbidden_type_impl(st.grid, pos / N, pos % N, 0) > 0) continue;
+                if (rr && turn == BLACK && get_forbidden_type_impl(st.grid, pos / N, pos % N, 0) > 0) continue;
                 bool dup = false;
                 for (int j = 0; j < ccnt; ++j) if (cand_pos[j] == pos) { dup = true; break; }
                 if (dup) continue;
@@ -3308,9 +3377,9 @@ RENJU_API void renju_v4_distill_batch(
                 alignas(32) float spat32[CB_DIM];
                 for (int k = 0; k < ccnt; ++k) {
                     int cr = cand_pos[k] / N, cc = cand_pos[k] % N;
-                    SquareLocalSummary own = analyze_square_for_color(st.grid, cr, cc, turn, true);
-                    bool of = (opp == BLACK && get_forbidden_type_impl(st.grid, cr, cc, 0) > 0);
-                    SquareLocalSummary os{}; if (!of) os = analyze_square_for_color(st.grid, cr, cc, opp, true);
+                    SquareLocalSummary own = analyze_square_for_color(st.grid, cr, cc, turn, rr);
+                    bool of = (rr && opp == BLACK && get_forbidden_type_impl(st.grid, cr, cc, 0) > 0);
+                    SquareLocalSummary os{}; if (!of) os = analyze_square_for_color(st.grid, cr, cc, opp, rr);
                     net_snap->compute_cell_dwconv(vf.cell_tok, cr, cc, spat32);
                     extract_v4_policy_features(st, cr, cc, turn, own, os, of, spat32, ctx16, ps.items[k].pf);
                     float np = cand_prob[k] * invp;
@@ -3329,7 +3398,7 @@ RENJU_API void renju_v4_distill_batch(
 
     if (record_book) {
         for (const auto& bv : th_books) {
-            for (const auto& ba : bv) book_record_move(ba.grid, ba.turn, true, ba.pos, ba.sc);
+            for (const auto& ba : bv) book_record_move(ba.grid, ba.turn, rr, ba.pos, ba.sc);
         }
     }
 
@@ -3364,12 +3433,25 @@ RENJU_API void renju_v4_distill_batch(
     if (out_aux_loss) *out_aux_loss = avg_al;
 }
 
-RENJU_API void renju_v4_eval_distill_batch(
-    int32_t slot, const int8_t* grids_flat, const int32_t* turns, const float* wdl_black3,
+RENJU_API void renju_v4_distill_batch(
+    const int8_t* grids_flat, const int32_t* turns, const float* wdl_black3,
     const int32_t* pol_pos10, const float* pol_prob10, int32_t count,
+    double lr, int32_t grad_steps, int32_t record_book, int32_t num_threads,
+    double* out_val_loss, double* out_pol_loss, double* out_aux_loss
+) {
+    renju_v4_distill_batch_rule(
+        grids_flat, turns, wdl_black3, pol_pos10, pol_prob10, count, 1,
+        lr, grad_steps, record_book, num_threads, out_val_loss, out_pol_loss, out_aux_loss
+    );
+}
+
+RENJU_API void renju_v4_eval_distill_batch_rule(
+    int32_t slot, const int8_t* grids_flat, const int32_t* turns, const float* wdl_black3,
+    const int32_t* pol_pos10, const float* pol_prob10, int32_t count, int32_t renju_rule,
     double* out_val_ce, double* out_pol_ce, double* out_top1_acc, double* out_top3_acc
 ) {
     ensure_initialized();
+    const bool rr = (renju_rule != 0);
     NetPtr net;
     {
         std::lock_guard<std::mutex> nlk(g_net_mtx);
@@ -3383,7 +3465,7 @@ RENJU_API void renju_v4_eval_distill_batch(
         const int8_t* g = grids_flat + static_cast<size_t>(i) * CELLS;
         int turn = (turns[i] == WHITE) ? WHITE : BLACK;
         BoardState st;
-        st.init_from(g, turn, true, -1);
+        st.init_from(g, turn, rr, -1);
 
         ValueFeatPack vf{};
         extract_v4_value_features(st, turn, vf);
@@ -3419,9 +3501,9 @@ RENJU_API void renju_v4_eval_distill_batch(
             int pos = ppos[k];
             if (pos < 0 || pos >= CELLS || g[pos] != EMPTY) continue;
             int cr = pos / N, cc = pos % N;
-            SquareLocalSummary own = analyze_square_for_color(st.grid, cr, cc, turn, true);
-            bool of = (opp == BLACK && get_forbidden_type_impl(st.grid, cr, cc, 0) > 0);
-            SquareLocalSummary os{}; if (!of) os = analyze_square_for_color(st.grid, cr, cc, opp, true);
+            SquareLocalSummary own = analyze_square_for_color(st.grid, cr, cc, turn, rr);
+            bool of = (rr && opp == BLACK && get_forbidden_type_impl(st.grid, cr, cc, 0) > 0);
+            SquareLocalSummary os{}; if (!of) os = analyze_square_for_color(st.grid, cr, cc, opp, rr);
             net->compute_cell_dwconv(vf.cell_tok, cr, cc, spat32);
             float pf[POL_IN];
             extract_v4_policy_features(st, cr, cc, turn, own, os, of, spat32, ctx16, pf);
@@ -3440,6 +3522,17 @@ RENJU_API void renju_v4_eval_distill_batch(
     if (out_pol_ce) *out_pol_ce = pce_sum / std::max(1, p_cnt);
     if (out_top1_acc) *out_top1_acc = 100.0 * top1_hits / std::max(1, p_cnt);
     if (out_top3_acc) *out_top3_acc = 100.0 * top3_hits / std::max(1, p_cnt);
+}
+
+RENJU_API void renju_v4_eval_distill_batch(
+    int32_t slot, const int8_t* grids_flat, const int32_t* turns, const float* wdl_black3,
+    const int32_t* pol_pos10, const float* pol_prob10, int32_t count,
+    double* out_val_ce, double* out_pol_ce, double* out_top1_acc, double* out_top3_acc
+) {
+    renju_v4_eval_distill_batch_rule(
+        slot, grids_flat, turns, wdl_black3, pol_pos10, pol_prob10, count, 1,
+        out_val_ce, out_pol_ce, out_top1_acc, out_top3_acc
+    );
 }
 
 RENJU_API int32_t renju_v4_load_anchor_batch(

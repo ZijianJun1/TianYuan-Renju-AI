@@ -68,6 +68,8 @@ class _LocalAiBackend:
         self.cpp = None
         self.gpu_eng = None
         self.pro_human_eng = None
+        self.freestyle_eng = None
+        self.dml_device_id = 0
         self.audio = None
         self.gpu_ready = False
         self.provider = "天元 C++20 引擎"
@@ -107,9 +109,10 @@ class _LocalAiBackend:
 
             # Attach zero-setup 12.6M DirectML FP16 GPU!
             ginfo = bootstrap_gpu_runtime(PROJECT_ROOT, SRC_DIR)
+            self.dml_device_id = int(ginfo.get("dmlDeviceId", 0))
             onnx_main = PROJECT_ROOT / "models" / "alpharenju_v6_gpu.onnx"
             if ginfo.get("available") and ginfo.get("backend") == "directml" and onnx_main.is_file():
-                m, meta = load_onnx_model(onnx_main, device_id=int(ginfo.get("dmlDeviceId", 0)))
+                m, meta = load_onnx_model(onnx_main, device_id=self.dml_device_id)
                 bk_src = meta.get("openingBook")
                 if isinstance(bk_src, list) and len(bk_src) > cpp.book_size():
                     cpp.book_import(bk_src)
@@ -208,14 +211,30 @@ class _LocalAiBackend:
             use_gpu = self.gpu_eng is not None and level in ("grandmaster", "master", "pro_human")
             if use_gpu:
                 eng = self.gpu_eng
-                if level == "pro_human":
+                if not renju:
+                    if self.freestyle_eng is None:
+                        try:
+                            from app.gpu_mcts import HybridGpuRenjuEngine
+                            from app.gpu_net import load_onnx_model
+                            fs_onnx = PROJECT_ROOT / "models" / "alpharenju_v6_freestyle.onnx"
+                            if fs_onnx.is_file():
+                                fm, fmeta = load_onnx_model(fs_onnx, device_id=self.dml_device_id)
+                                bk_fs = fmeta.get("openingBook")
+                                if isinstance(bk_fs, list) and bk_fs:
+                                    cpp.book_merge(bk_fs)
+                                self.freestyle_eng = HybridGpuRenjuEngine(cpp, fm, "directml", warm_cudnn=False)
+                        except Exception:
+                            pass
+                    if self.freestyle_eng is not None:
+                        eng = self.freestyle_eng
+                elif level == "pro_human":
                     if self.pro_human_eng is None:
                         try:
                             from app.gpu_mcts import HybridGpuRenjuEngine
                             from app.gpu_net import load_onnx_model
                             ph_onnx = PROJECT_ROOT / "models" / "alpharenju_v6_pro_human.onnx"
                             if ph_onnx.is_file():
-                                pm, _ = load_onnx_model(ph_onnx, device_id=1)
+                                pm, _ = load_onnx_model(ph_onnx, device_id=self.dml_device_id)
                                 self.pro_human_eng = HybridGpuRenjuEngine(cpp, pm, "directml", warm_cudnn=False)
                         except Exception:
                             pass

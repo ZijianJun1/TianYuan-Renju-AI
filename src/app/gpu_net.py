@@ -451,6 +451,7 @@ def encode_boards_gpu(
     forb_np: Any | None,
     device: Any,
     in_channels: int = 8,
+    freestyle_stm: bool = False,
 ) -> Any:
     """
     Zero-CPU-overhead GPU-native Renju encoder in NHWC (channels_last) layout!
@@ -486,12 +487,16 @@ def encode_boards_gpu(
     out[:, 0] = own_f
     out[:, 1] = opp_f
     out[:, 2] = emp_f
-    out[:, 3] = (t == BLACK).float().expand(B, N, N)
-    if forb_np is not None:
-        f = torch.from_numpy(np.ascontiguousarray(forb_np, dtype=np.int8)).to(device, non_blocking=True).view(B, N, N)
-        out[:, 4] = (f > 0).float()
-    else:
+    if freestyle_stm:
+        out[:, 3].zero_()
         out[:, 4].zero_()
+    else:
+        out[:, 3] = (t == BLACK).float().expand(B, N, N)
+        if forb_np is not None:
+            f = torch.from_numpy(np.ascontiguousarray(forb_np, dtype=np.int8)).to(device, non_blocking=True).view(B, N, N)
+            out[:, 4] = (f > 0).float()
+        else:
+            out[:, 4].zero_()
     stones = torch.clamp((g != EMPTY).sum(dim=(-2, -1), dtype=torch.float32) / 60.0, max=1.0)
     out[:, 5] = stones[:, None, None].expand(B, N, N)
     out[:, 6] = rad[None, :, :].expand(B, N, N)
@@ -527,6 +532,7 @@ def encode_boards_np(
     grids: Any,
     turns: Any,
     forb_maps: Any | None = None,
+    freestyle_stm: bool = False,
 ) -> Any:
     """
     Vectorized 8-plane Renju board encoder: (B, 225) int8 -> (B, 8, 15, 15) float32.
@@ -554,12 +560,16 @@ def encode_boards_np(
     out[:, 0] = (g2d == t).astype(np.float32)
     out[:, 1] = (g2d == opp).astype(np.float32)
     out[:, 2] = (g2d == EMPTY).astype(np.float32)
-    out[:, 3] = (t == BLACK).astype(np.float32)
-    if forb_maps is not None:
-        fm = np.asarray(forb_maps, dtype=np.int8).reshape(B, N, N)
-        out[:, 4] = (fm > 0).astype(np.float32)
-    else:
+    if freestyle_stm:
+        out[:, 3] = 0.0
         out[:, 4] = 0.0
+    else:
+        out[:, 3] = (t == BLACK).astype(np.float32)
+        if forb_maps is not None:
+            fm = np.asarray(forb_maps, dtype=np.int8).reshape(B, N, N)
+            out[:, 4] = (fm > 0).astype(np.float32)
+        else:
+            out[:, 4] = 0.0
     stones = np.minimum(1.0, (g != EMPTY).sum(axis=1).astype(np.float32) / 60.0)
     out[:, 5] = stones[:, None, None]
     out[:, 6] = get_radial_plane_np()[None, :, :]
@@ -571,14 +581,15 @@ def encode_boards_16_np(
     grids: Any,
     turns: Any,
     forb_maps: Any | None = None,
+    freestyle_stm: bool = False,
 ) -> Any:
     """
-    Bit-exact pure-NumPy 16-channel tactical Renju encoder matching encode_boards_gpu (<0.9ms for B=16).
+    Bit-exact pure-NumPy 16-channel tactical Renju/Freestyle encoder matching encode_boards_gpu (<0.9ms for B=16).
     Outputs float16 (B, 16, 15, 15) ready for DirectML Pure-FP16 Hardware Metacommands!
     """
     import numpy as np  # type: ignore
 
-    x8 = encode_boards_np(grids, turns, forb_maps)  # (B, 8, 15, 15) float32
+    x8 = encode_boards_np(grids, turns, forb_maps, freestyle_stm=freestyle_stm)  # (B, 8, 15, 15) float32
     B = x8.shape[0]
     own = x8[:, 0]
     opp = x8[:, 1]
@@ -696,6 +707,7 @@ class OnnxDirectMLModel:
         self.session = session
         self.meta = dict(meta)
         self.arch = str(meta.get("arch", "stardome_v6"))
+        self.wdl_mode = str(meta.get("wdlMode", "black"))
         self.in_channels = int(meta.get("inChannels", 16))
         self.fixed_batch = int(meta.get("fixedBatch", 16))
         self._param_count = int(meta.get("paramCount", 12587205))
@@ -751,7 +763,12 @@ class OnnxDirectMLModel:
         """Exact drop-in replacement for _eval_batch_gpu returning (policy_probs[B,225], wdl[B,3], ml[B])."""
         import numpy as np  # type: ignore
 
-        x = encode_boards_16_np(grids_np, turns_np, forb_np) if self.in_channels >= 16 else encode_boards_np(grids_np, turns_np, forb_np)
+        is_stm = (self.wdl_mode == "stm")
+        x = (
+            encode_boards_16_np(grids_np, turns_np, None if is_stm else forb_np, freestyle_stm=is_stm)
+            if self.in_channels >= 16
+            else encode_boards_np(grids_np, turns_np, None if is_stm else forb_np, freestyle_stm=is_stm)
+        )
         if self.input_fp16 and x.dtype != np.float16:
             x = x.astype(np.float16)
         elif not self.input_fp16 and x.dtype != np.float32:
@@ -776,10 +793,13 @@ class OnnxDirectMLModel:
             inv = 1.0 / len(syms)
             pol_l, wdl_l, ml = pol_acc * inv, wdl_acc * inv, ml_acc * inv
 
-        # Mask occupied cells & Black forbidden cells (identical to _eval_batch_gpu!)
+        # Mask occupied cells (& Black forbidden cells in Renju mode only)
         occ = x[:, 2].reshape(B, CELLS) < 0.5
-        forb_mask = (x[:, 3].reshape(B, CELLS) > 0.5) & (x[:, 4].reshape(B, CELLS) > 0.5)
-        illegal = occ | forb_mask
+        if is_stm:
+            illegal = occ
+        else:
+            forb_mask = (x[:, 3].reshape(B, CELLS) > 0.5) & (x[:, 4].reshape(B, CELLS) > 0.5)
+            illegal = occ | forb_mask
         pol_l = np.where(illegal, -1e9, pol_l)
         pol_l -= pol_l.max(axis=1, keepdims=True)
         ep = np.exp(pol_l)
@@ -788,6 +808,11 @@ class OnnxDirectMLModel:
         wdl_l -= wdl_l.max(axis=1, keepdims=True)
         ew = np.exp(wdl_l)
         wdl_p = ew / np.maximum(1e-12, ew.sum(axis=1, keepdims=True))
+        if is_stm:
+            # Convert symmetric [P_stm, P_draw, P_opp] -> universal Black perspective [P_black, P_draw, P_white]
+            is_w = np.asarray(turns_np, dtype=np.int8).reshape(-1) == WHITE
+            if np.any(is_w):
+                wdl_p[is_w] = wdl_p[is_w][:, [2, 1, 0]]
         return pol_p.astype(np.float32), wdl_p.astype(np.float32), ml.astype(np.float32)
 
 
@@ -1067,6 +1092,8 @@ def load_gpu_checkpoint(path: Path, device: str = "cuda") -> tuple[Any, dict[str
         model = build_stardome_resnet(blocks=blocks, channels=channels)
     sd = {k: (v.float() if v.is_floating_point() else v) for k, v in payload["state_dict_fp16"].items()}
     model.load_state_dict(sd, strict=True)
+    meta = dict(payload.get("meta", {}))
+    model.wdl_mode = str(meta.get("wdlMode", "black"))
     model.to(device, memory_format=torch.channels_last)
     model.eval()
-    return model, dict(payload.get("meta", {}))
+    return model, meta

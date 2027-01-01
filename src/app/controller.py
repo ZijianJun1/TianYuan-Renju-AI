@@ -146,6 +146,7 @@ class TianYuanController(QObject):
         self._gpu_boot_evt = threading.Event()
         self._gpu_trainer_lock = threading.Lock()
         self._gpu_pro_human_lock = threading.Lock()
+        self._gpu_freestyle_lock = threading.Lock()
         self._gpu_warming = False
         self._gpu_champ_model: Any = None
         cached_gpu_name = str(self._settings.value("cache/gpuName", "") or "")
@@ -164,6 +165,7 @@ class TianYuanController(QObject):
         }
         self._gpu_engine: HybridGpuRenjuEngine | None = None
         self._gpu_pro_human_engine: HybridGpuRenjuEngine | None = None
+        self._gpu_freestyle_engine: HybridGpuRenjuEngine | None = None
         self._gpu_trainer: GpuEvolutionTrainer | None = None
         self._gpu_meta: dict[str, Any] = {}
         self._gpu_factory_meta: dict[str, Any] = {}
@@ -171,6 +173,7 @@ class TianYuanController(QObject):
         self._gpu_factory_path: Path | None = self._find_asset_file("alpharenju_v5_gpu_pretrained.pt")
         self._gpu_onnx_path: Path | None = self._find_asset_file("alpharenju_v6_gpu.onnx")
         self._gpu_pro_human_onnx_path: Path | None = self._find_asset_file("alpharenju_v6_pro_human.onnx")
+        self._gpu_freestyle_onnx_path: Path | None = self._find_asset_file("alpharenju_v6_freestyle.onnx")
         self._cpu_state_cache: dict[str, Any] = {}
         self._load_initial_models(fast_boot=True)
         # Pre-seed cached Elo for zero-flicker Frame 1 when GPU backend is enabled
@@ -612,6 +615,40 @@ class TianYuanController(QObject):
                     ph_m, _ph_meta = load_gpu_checkpoint(pro_hum_pt, "cuda")
                     self._gpu_pro_human_engine = HybridGpuRenjuEngine(self.engine, ph_m, "cuda", warm_cudnn=False)
                     return self._gpu_pro_human_engine
+            except Exception:
+                return None
+            return None
+
+    def _ensure_gpu_freestyle(self) -> HybridGpuRenjuEngine | None:
+        """Lazy on-demand loader for Plan B 12.6M Freestyle Pure-STM Specialist (DirectML ONNX or PyTorch CUDA)."""
+        if self._gpu_freestyle_engine is not None:
+            return self._gpu_freestyle_engine
+        with self._gpu_freestyle_lock:
+            if self._gpu_freestyle_engine is not None:
+                return self._gpu_freestyle_engine
+            if not self._gpu_info.get("available"):
+                return None
+            backend = str(self._gpu_info.get("backend", "cpu"))
+            try:
+                fs_onnx = self._gpu_freestyle_onnx_path or self._find_asset_file("alpharenju_v6_freestyle.onnx")
+                if backend == "directml" and fs_onnx is not None:
+                    fs_m, fs_meta = load_onnx_model(
+                        fs_onnx,
+                        device_id=int(self._gpu_info.get("dmlDeviceId", 0)),
+                    )
+                    bk_fs = fs_meta.get("openingBook")
+                    if isinstance(bk_fs, list) and bk_fs:
+                        self.engine.book_merge(bk_fs)
+                    self._gpu_freestyle_engine = HybridGpuRenjuEngine(self.engine, fs_m, "directml", warm_cudnn=False)
+                    return self._gpu_freestyle_engine
+                fs_pt = self._find_asset_file("alpharenju_v6_freestyle.pt")
+                if fs_pt is not None:
+                    fs_m, fs_meta = load_gpu_checkpoint(fs_pt, "cuda")
+                    bk_fs = fs_meta.get("openingBook")
+                    if isinstance(bk_fs, list) and bk_fs:
+                        self.engine.book_merge(bk_fs)
+                    self._gpu_freestyle_engine = HybridGpuRenjuEngine(self.engine, fs_m, "cuda", warm_cudnn=False)
+                    return self._gpu_freestyle_engine
             except Exception:
                 return None
             return None
@@ -1813,11 +1850,18 @@ class TianYuanController(QObject):
         self.arenaChanged.emit()
 
         def worker() -> None:
-            if use_gpu and self._gpu_engine is not None:
-                res = self._gpu_engine.search(
+            exact_five = (self._rule_preset == "swap2_gomoku")
+            target_gpu = self._gpu_engine
+            if use_gpu and not renju:
+                fs = self._ensure_gpu_freestyle()
+                if fs is not None:
+                    fs.clear_stop()
+                    target_gpu = fs
+            if use_gpu and target_gpu is not None:
+                res = target_gpu.search(
                     cur_grid, move_cnt, turn, renju, center_req,
                     prof["max_depth"], prof["width"], prof["vcf_plies"], prof["vct_plies"],
-                    prof["soft_time_ms"], prof["hard_time_ms"], prof["style"], 0, True,
+                    prof["soft_time_ms"], prof["hard_time_ms"], prof["style"], 0, True, exact_five,
                 )
             else:
                 res = self.engine.search(cur_grid, move_cnt, turn, renju, center_req, prof)
@@ -1879,6 +1923,10 @@ class TianYuanController(QObject):
         self.engine.request_stop()
         if self._gpu_engine is not None:
             self._gpu_engine.request_stop()
+        if self._gpu_pro_human_engine is not None:
+            self._gpu_pro_human_engine.request_stop()
+        if self._gpu_freestyle_engine is not None:
+            self._gpu_freestyle_engine.request_stop()
         self._ai_live_timer.stop()
         self._ai_live_text = ""
         self.aiLiveChanged.emit()
@@ -2011,7 +2059,14 @@ class TianYuanController(QObject):
     def _ai_do_swap2_choice(self) -> None:
         if self._protocol_phase not in ("swap2_choice3", "swap2_choice5") or self._game_over:
             return
-        bv = self.engine.eval_position(self._grid, len(self._moves), self._turn, False, 0)
+        bv = None
+        if self.is_gpu_active():
+            fs = self._ensure_gpu_freestyle()
+            if fs is not None:
+                wb, _wd, ww = fs.eval_wdl(self._grid, self._turn, renju_rule=False)
+                bv = wb - ww
+        if bv is None:
+            bv = self.engine.eval_position(self._grid, len(self._moves), self._turn, False, 0)
         self._handle_swap2("take_black" if bv > 0.08 else "take_white", True)
 
     def _handle_rif_swap(self, do_swap: bool, by_ai: bool) -> None:
@@ -2148,16 +2203,25 @@ class TianYuanController(QObject):
                 self._gpu_engine.clear_stop()
             if self._gpu_pro_human_engine is not None:
                 self._gpu_pro_human_engine.clear_stop()
+            if self._gpu_freestyle_engine is not None:
+                self._gpu_freestyle_engine.clear_stop()
             self._ai_search_started_at = time.monotonic()
             # Use GPU engine when active unless user specifically picked a CPU benchmark/rival profile
             want_gpu = str(self._options.get("computeBackend", "auto")) != "cpu" and prof_key not in ("gen0", "anchor10", "cpu_master")
+            exact_five = (self._rule_preset == "swap2_gomoku")
 
             def worker() -> None:
                 if want_gpu and self._gpu_warming and not self._gpu_boot_evt.is_set():
                     self._gpu_boot_evt.wait(timeout=4.5)
                 run_on_gpu = want_gpu and self._gpu_engine is not None
                 target_gpu_eng = self._gpu_engine
-                if run_on_gpu and prof_key == "pro_human":
+                if run_on_gpu and not renju:
+                    # Plan B Dual-Specialist Routing: Freestyle / Swap2 -> Dedicated 12.6M Pure-STM Freestyle Master!
+                    fs = self._ensure_gpu_freestyle()
+                    if fs is not None:
+                        fs.clear_stop()
+                        target_gpu_eng = fs
+                elif run_on_gpu and prof_key == "pro_human":
                     ph = self._ensure_gpu_pro_human()
                     if ph is not None:
                         ph.clear_stop()
@@ -2166,7 +2230,7 @@ class TianYuanController(QObject):
                     res = target_gpu_eng.search(
                         grid_copy, move_cnt, color, renju, center_req,
                         prof["max_depth"], prof["width"], prof["vcf_plies"], prof["vct_plies"],
-                        prof["soft_time_ms"], prof["hard_time_ms"], prof["style"], prof.get("jitter", 0), True,
+                        prof["soft_time_ms"], prof["hard_time_ms"], prof["style"], prof.get("jitter", 0), True, exact_five,
                     )
                 else:
                     res = self.engine.search(grid_copy, move_cnt, color, renju, center_req, prof)

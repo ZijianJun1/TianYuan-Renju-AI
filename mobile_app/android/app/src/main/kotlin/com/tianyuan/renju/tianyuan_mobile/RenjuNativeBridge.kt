@@ -27,6 +27,7 @@ object RenjuNativeBridge {
     @JvmStatic external fun nativeClearStop()
     @JvmStatic external fun nativeSetWeights(slot: Int, weights: FloatArray): Int
     @JvmStatic external fun nativeImportBook(keys: LongArray, pos: IntArray, visits: IntArray, scores: DoubleArray): Int
+    @JvmStatic external fun nativeMergeBook(keys: LongArray, pos: IntArray, visits: IntArray, scores: DoubleArray): Int
     @JvmStatic external fun nativeBookSize(): Int
     @JvmStatic external fun nativeBookLookup(grid: ByteArray, turn: Int, renjuRule: Int): IntArray
     @JvmStatic external fun nativeGetAllForbidden(grid: ByteArray): ByteArray
@@ -35,6 +36,7 @@ object RenjuNativeBridge {
     @JvmStatic external fun nativeIdentifyOpening(movesR: IntArray, movesC: IntArray, count: Int): Int
     @JvmStatic external fun nativeEvalWdl(grid: ByteArray, moveCount: Int, turn: Int, renjuRule: Int, slot: Int): DoubleArray
     @JvmStatic external fun nativeSolveTactical(grid: ByteArray, attacker: Int, renjuRule: Int, vcfPlies: Int, vctPlies: Int): IntArray
+    @JvmStatic external fun nativeGetTacticalHotspots(grid: ByteArray, color: Int, renjuRule: Int, maxOut: Int): IntArray
     @JvmStatic external fun nativeSearchJson(
         grid: ByteArray, moveCount: Int, color: Int, renjuRule: Int, centerFirst: Int,
         maxDepth: Int, width: Int, vcfPlies: Int, vctPlies: Int,
@@ -59,6 +61,8 @@ class MobileRenjuEngineManager(private val context: Context) {
 
     private var ortEnv: OrtEnvironment? = null
     private var ortSession: OrtSession? = null
+    @Volatile private var activeRuleScope: String = "" // "renju" or "freestyle"
+    @Volatile private var hasFreestyleAsset: Boolean = false
     private val radial15 = FloatArray(225) { idx ->
         val r = idx / 15
         val c = idx % 15
@@ -73,7 +77,10 @@ class MobileRenjuEngineManager(private val context: Context) {
             cppReady = true
         }
         if (!onnxReady) {
-            loadOnnxModel()
+            hasFreestyleAsset = try {
+                context.assets.open("models/alpharenju_v6_freestyle_mobile.onnx").use { true }
+            } catch (_: Throwable) { false }
+            loadOnnxModel("renju")
         }
         return mapOf(
             "cppReady" to cppReady,
@@ -101,19 +108,19 @@ class MobileRenjuEngineManager(private val context: Context) {
             }
         } catch (_: Throwable) {
         }
-        // Load full 6,774 pro-verified 8-fold opening book!
+        // Load full pro-verified 8-fold opening book (Renju + Freestyle isolated by Zobrist rule flag!)
         try {
             val bkTxt = context.assets.open("models/mobile_opening_book.json").bufferedReader().use { it.readText() }
             val bkArr = JSONArray(bkTxt)
             if (bkArr.length() > 0) {
-                importBookJsonArray(bkArr)
+                importBookJsonArray(bkArr, merge = true)
             }
         } catch (_: Throwable) {
         }
         bookCount = RenjuNativeBridge.nativeBookSize()
     }
 
-    private fun importBookJsonArray(arr: JSONArray) {
+    private fun importBookJsonArray(arr: JSONArray, merge: Boolean = false) {
         val n = arr.length()
         val keys = LongArray(n)
         val pos = IntArray(n)
@@ -122,40 +129,71 @@ class MobileRenjuEngineManager(private val context: Context) {
         var valid = 0
         for (i in 0 until n) {
             val it = arr.optJSONObject(i) ?: continue
-            val kStr = it.optString("key", "")
-            val kVal = if (kStr.isNotEmpty()) {
-                try { java.lang.Long.parseUnsignedLong(kStr) } catch (_: Throwable) { it.optLong("key", 0L) }
-            } else {
-                it.optLong("key", 0L)
+            val kVal = when {
+                it.has("k") -> {
+                    val ks = it.optString("k", "")
+                    try { java.lang.Long.parseUnsignedLong(ks, 16) } catch (_: Throwable) { 0L }
+                }
+                it.has("key") -> {
+                    val ks = it.optString("key", "")
+                    try { java.lang.Long.parseUnsignedLong(ks) } catch (_: Throwable) { it.optLong("key", 0L) }
+                }
+                else -> 0L
             }
             keys[valid] = kVal
-            pos[valid] = it.optInt("pos", it.optInt("bestPos", 112))
-            visits[valid] = it.optInt("visits", 4)
-            scores[valid] = it.optDouble("score", 0.5)
+            pos[valid] = it.optInt("pos", it.optInt("p", it.optInt("bestPos", 112)))
+            visits[valid] = it.optInt("visits", it.optInt("v", 4))
+            scores[valid] = it.optDouble("score", it.optDouble("s", 0.5))
             valid++
         }
         if (valid > 0) {
-            RenjuNativeBridge.nativeImportBook(
-                keys.copyOf(valid),
-                pos.copyOf(valid),
-                visits.copyOf(valid),
-                scores.copyOf(valid)
-            )
+            if (merge) {
+                RenjuNativeBridge.nativeMergeBook(
+                    keys.copyOf(valid),
+                    pos.copyOf(valid),
+                    visits.copyOf(valid),
+                    scores.copyOf(valid)
+                )
+            } else {
+                RenjuNativeBridge.nativeImportBook(
+                    keys.copyOf(valid),
+                    pos.copyOf(valid),
+                    visits.copyOf(valid),
+                    scores.copyOf(valid)
+                )
+            }
         }
     }
 
-    private fun loadOnnxModel() {
+    @Synchronized
+    private fun ensureOnnxForRule(renjuRule: Boolean): Boolean {
+        val wantScope = if (!renjuRule && hasFreestyleAsset) "freestyle" else "renju"
+        if (ortSession != null && activeRuleScope == wantScope) return true
+        return loadOnnxModel(wantScope)
+    }
+
+    @Synchronized
+    private fun loadOnnxModel(scope: String = "renju"): Boolean {
+        val assetFileName = if (scope == "freestyle" && hasFreestyleAsset) {
+            "alpharenju_v6_freestyle_mobile.onnx"
+        } else {
+            "alpharenju_v6_mobile.onnx"
+        }
+        val actualScope = if (assetFileName.contains("freestyle")) "freestyle" else "renju"
         try {
-            val dst = File(context.filesDir, "alpharenju_v6_mobile.onnx")
+            val dst = File(context.filesDir, assetFileName)
             val assetSize = try {
-                context.assets.openFd("models/alpharenju_v6_mobile.onnx").use { it.length }
+                context.assets.openFd("models/$assetFileName").use { it.length }
             } catch (_: Throwable) { -1L }
             if (!dst.exists() || (assetSize > 0 && dst.length() != assetSize)) {
-                context.assets.open("models/alpharenju_v6_mobile.onnx").use { inp ->
+                context.assets.open("models/$assetFileName").use { inp ->
                     FileOutputStream(dst).use { out -> inp.copyTo(out, 65536) }
                 }
             }
-            val env = OrtEnvironment.getEnvironment()
+            // Release previous session before loading new specialist so only ONE 12.6M session occupies RAM!
+            try { ortSession?.close() } catch (_: Throwable) {}
+            ortSession = null
+            val env = ortEnv ?: OrtEnvironment.getEnvironment()
             val opts = OrtSession.SessionOptions()
             opts.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
             val cores = max(2, min(4, Runtime.getRuntime().availableProcessors() / 2))
@@ -180,11 +218,14 @@ class MobileRenjuEngineManager(private val context: Context) {
             }
             ortEnv = env
             ortSession = sess
+            activeRuleScope = actualScope
             onnxReady = true
             onnxProvider = if (usedNnapi) "ONNX 12.6M · NNAPI/NPU" else "ONNX 12.6M · ARM64"
+            return true
         } catch (_: Throwable) {
-            onnxReady = false
-            onnxProvider = "C++20 MixNet (ARM64)"
+            onnxReady = ortSession != null
+            if (!onnxReady) onnxProvider = "C++20 MixNet (ARM64)"
+            return false
         }
     }
 
@@ -200,15 +241,23 @@ class MobileRenjuEngineManager(private val context: Context) {
 
     /**
      * Exact 16-channel StarDome-v6 tactical encoder in Kotlin (bit-exact with desktop gpu_net.py!).
+     * Supports BOTH Renju (Black-perspective + RIF forbidden) AND Freestyle Pure-STM (Ch3=0, Ch4=0)!
      */
-    private fun encodeBoard16(grid: ByteArray, turn: Int, forb: ByteArray?, dst: FloatArray, offset: Int) {
+    private fun encodeBoard16(
+        grid: ByteArray,
+        turn: Int,
+        forb: ByteArray?,
+        dst: FloatArray,
+        offset: Int,
+        freestyleStm: Boolean = false
+    ) {
         val opp = if (turn == 1) 2 else 1
         var stones = 0
         for (i in 0 until 225) {
             if (grid[i].toInt() != 0) stones++
         }
         val phase = min(1.0f, stones / 60.0f)
-        val isBlk = if (turn == 1) 1.0f else 0.0f
+        val isBlk = if (!freestyleStm && turn == 1) 1.0f else 0.0f
 
         for (i in 0 until 225) {
             val v = grid[i].toInt()
@@ -216,7 +265,7 @@ class MobileRenjuEngineManager(private val context: Context) {
             dst[offset + 225 + i] = if (v == opp) 1.0f else 0.0f
             dst[offset + 450 + i] = if (v == 0) 1.0f else 0.0f
             dst[offset + 675 + i] = isBlk
-            dst[offset + 900 + i] = if (forb != null && forb[i].toInt() > 0) 1.0f else 0.0f
+            dst[offset + 900 + i] = if (!freestyleStm && forb != null && forb[i].toInt() > 0) 1.0f else 0.0f
             dst[offset + 1125 + i] = phase
             dst[offset + 1350 + i] = radial15[i]
             dst[offset + 1575 + i] = 1.0f
@@ -290,13 +339,18 @@ class MobileRenjuEngineManager(private val context: Context) {
 
     private data class NeuralEval(val pol: FloatArray, val wdl: FloatArray, val ml: Float)
 
-    private fun evalBatchOnnx(grids: List<ByteArray>, turns: IntArray, forbs: List<ByteArray?>): List<NeuralEval>? {
+    private fun evalBatchOnnx(
+        grids: List<ByteArray>,
+        turns: IntArray,
+        forbs: List<ByteArray?>,
+        freestyleStm: Boolean = false
+    ): List<NeuralEval>? {
         val env = ortEnv ?: return null
         val sess = ortSession ?: return null
         val b = grids.size
         val buf = FloatArray(b * 16 * 225)
         for (i in 0 until b) {
-            encodeBoard16(grids[i], turns[i], forbs[i], buf, i * 16 * 225)
+            encodeBoard16(grids[i], turns[i], if (freestyleStm) null else forbs[i], buf, i * 16 * 225, freestyleStm)
         }
         val shape = longArrayOf(b.toLong(), 16L, 15L, 15L)
         OnnxTensor.createTensor(env, FloatBuffer.wrap(buf), shape).use { tensor ->
@@ -316,7 +370,7 @@ class MobileRenjuEngineManager(private val context: Context) {
                     val logits = polArr[i]
                     var maxL = -1e9f
                     for (p in 0 until 225) {
-                        val illegal = g[p].toInt() != 0 || (isBlk && f != null && f[p].toInt() > 0)
+                        val illegal = g[p].toInt() != 0 || (!freestyleStm && isBlk && f != null && f[p].toInt() > 0)
                         if (illegal) logits[p] = -1e9f
                         else if (logits[p] > maxL) maxL = logits[p]
                     }
@@ -338,7 +392,12 @@ class MobileRenjuEngineManager(private val context: Context) {
                     val ed = exp((wl[1] - mw).toDouble())
                     val ew = exp((wl[2] - mw).toDouble())
                     val sw = eb + ed + ew
-                    val wdl = floatArrayOf((eb / sw).toFloat(), (ed / sw).toFloat(), (ew / sw).toFloat())
+                    // If Freestyle STM specialist, convert [P_stm, P_draw, P_opp] -> universal [P_black, P_draw, P_white]
+                    val wdl = if (freestyleStm && !isBlk) {
+                        floatArrayOf((ew / sw).toFloat(), (ed / sw).toFloat(), (eb / sw).toFloat())
+                    } else {
+                        floatArrayOf((eb / sw).toFloat(), (ed / sw).toFloat(), (ew / sw).toFloat())
+                    }
                     out.add(NeuralEval(probs, wdl, mlArr.getOrElse(i) { 20f }))
                 }
                 return out
@@ -461,8 +520,10 @@ class MobileRenjuEngineManager(private val context: Context) {
             )
         }
 
-        // 4. 12.6M StarDome-v6 ONNX Neural Root + Batched Lookahead Verification (B=4)!
-        val rootEval = evalBatchOnnx(listOf(grid), intArrayOf(color), listOf(forbRoot))?.firstOrNull()
+        // 4. Plan B Dual-Specialist 12.6M StarDome-v6 ONNX Neural Root + Tactical Hotspot Injection + VCT Defense Shield!
+        ensureOnnxForRule(renjuRule)
+        val useFsStm = (!renjuRule && activeRuleScope == "freestyle")
+        val rootEval = evalBatchOnnx(listOf(grid), intArrayOf(color), listOf(forbRoot), freestyleStm = useFsStm)?.firstOrNull()
         if (rootEval == null) {
             return RenjuNativeBridge.nativeSearchJson(
                 grid, moveCount, color, renjuInt, if (centerFirst) 1 else 0,
@@ -470,18 +531,47 @@ class MobileRenjuEngineManager(private val context: Context) {
             )
         }
 
-        // Select top-K neural policy candidates (K=8 for grandmaster, K=4 for master) & evaluate 1-ply / 2-ply responses in B=4 batches!
-        val topK = if (level == "grandmaster") 8 else 4
-        val candPos = (0 until 225)
+        // Select top-K neural policy candidates + inject C++20 tactical hotspots (3-3/4-4/4-3/live-4!)
+        val topK = if (level == "grandmaster") 8 else 6
+        val candLinked = LinkedHashSet<Int>()
+        (0 until 225)
             .filter { grid[it].toInt() == 0 && !(renjuRule && color == 1 && forbRoot[it].toInt() > 0) }
             .sortedByDescending { rootEval.pol[it] }
             .take(topK)
+            .forEach { candLinked.add(it) }
 
+        if (moveCount >= 4) {
+            val hotspots = RenjuNativeBridge.nativeGetTacticalHotspots(grid, color, renjuInt, 6)
+            for (hp in hotspots) {
+                if (hp in 0 until 225 && grid[hp].toInt() == 0 && !(renjuRule && color == 1 && forbRoot[hp].toInt() > 0)) {
+                    candLinked.add(hp)
+                }
+            }
+        }
+
+        // Probe if opponent currently threatens an instant VCF/VCT kill (e.g. Freestyle Black 3-3!)
+        var oppHasRootThreat = false
+        if (moveCount >= 6 && !stopRequested) {
+            val oppRoot = RenjuNativeBridge.nativeSolveTactical(grid, opp, renjuInt, 12, 10)
+            if (oppRoot.size >= 4 && oppRoot[0] > 0 && oppRoot[1] > 0) {
+                oppHasRootThreat = true
+                val injectCnt = min(3, oppRoot[1])
+                for (k in 0 until injectCnt) {
+                    val tr = oppRoot[2 + k * 2]; val tc = oppRoot[3 + k * 2]
+                    val tp = tr * 15 + tc
+                    if (tp in 0 until 225 && grid[tp].toInt() == 0 && !(renjuRule && color == 1 && forbRoot[tp].toInt() > 0)) {
+                        candLinked.add(tp)
+                    }
+                }
+            }
+        }
+
+        val candPos = candLinked.toList()
         if (candPos.isEmpty()) {
             return makeJsonResult(-1, -1, 0.5, 0.0, 1.0, 0.0, 0.0, 0.0, false, 0, 0, 1, 8, emptyList(), emptyList())
         }
 
-        // Batch evaluate children after each candidate move -> exact neural WDL + opponent tactical defense check!
+        // Batch evaluate children after each candidate move -> exact neural WDL + opponent VCF/VCT defense check!
         val childGrids = ArrayList<ByteArray>(candPos.size)
         val childForbs = ArrayList<ByteArray?>(candPos.size)
         val childTurns = IntArray(candPos.size) { opp }
@@ -496,32 +586,42 @@ class MobileRenjuEngineManager(private val context: Context) {
         var idx = 0
         while (idx < childGrids.size && !stopRequested) {
             val end = min(idx + 4, childGrids.size)
-            val batch = evalBatchOnnx(childGrids.subList(idx, end), childTurns.sliceArray(idx until end), childForbs.subList(idx, end))
+            val batch = evalBatchOnnx(
+                childGrids.subList(idx, end),
+                childTurns.sliceArray(idx until end),
+                childForbs.subList(idx, end),
+                freestyleStm = useFsStm
+            )
             if (batch != null) childEvals.addAll(batch)
             idx = end
             if (System.currentTimeMillis() - t0 > budgetMs) break
         }
 
-        // Also check opponent immediate VCF on top 3 moves so AI never blunders into a forced loss!
+        // Check opponent VCF AND df-pn VCT (3-3 / 4-3 / continuous-3 kills!) on candidates so AI NEVER blunders!
         data class ScoredCand(val pos: Int, val prior: Double, val scoreSide: Double, val wdl: FloatArray, val replyPos: Int)
         val scored = ArrayList<ScoredCand>()
+        val tacCheckLimit = if (oppHasRootThreat) candPos.size else min(6, candPos.size)
+        val oppVctDepth = if (oppHasRootThreat) 10 else 8
         for (i in candPos.indices) {
             val p = candPos[i]
             val prior = rootEval.pol[p].toDouble()
             val ev = childEvals.getOrNull(i)
             var bwp = ev?.let { it.wdl[0] + 0.5 * it.wdl[1] } ?: (rootEval.wdl[0] + 0.5 * rootEval.wdl[1]).toDouble()
             var sideScore = if (color == 1) bwp else (1.0 - bwp)
-            // Check if opponent gets an instant VCF kill after this move!
-            if (i < 4 && !stopRequested) {
-                val oppKill = RenjuNativeBridge.nativeSolveTactical(childGrids[i], opp, renjuInt, 12, 0)
+            if (i < tacCheckLimit && moveCount >= 5 && !stopRequested) {
+                val oppKill = RenjuNativeBridge.nativeSolveTactical(childGrids[i], opp, renjuInt, 12, oppVctDepth)
                 if (oppKill.size >= 2 && oppKill[0] > 0 && oppKill[1] > 0) {
-                    sideScore = 0.02
-                    bwp = if (color == 1) 0.02 else 0.98
+                    sideScore = 0.015
+                    bwp = if (color == 1) 0.015 else 0.985
                 }
             }
             val reply = ev?.pol?.indices?.maxByOrNull { ev.pol[it] } ?: -1
-            // Blend neural WDL value with policy prior (trusting 12.6M StarDome-v6's Elo 2833 policy + 1-ply value!)
-            val combined = 0.72 * sideScore + 0.28 * prior.coerceIn(0.0, 1.0)
+            // Blend neural WDL value with policy prior (higher WDL weight under active threat!)
+            val combined = if (oppHasRootThreat) {
+                0.86 * sideScore + 0.14 * prior.coerceIn(0.0, 1.0)
+            } else {
+                0.76 * sideScore + 0.24 * prior.coerceIn(0.0, 1.0)
+            }
             scored.add(ScoredCand(p, prior, combined, ev?.wdl ?: rootEval.wdl, reply))
         }
         scored.sortByDescending { it.scoreSide }

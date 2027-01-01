@@ -71,6 +71,7 @@ Item {
 
         // Category Quick-Filter Bar: All / 300 World Pro Classics / Personal Games
         RowLayout {
+            z: 10
             Layout.fillWidth: true
             spacing: 10
             OpalTabs {

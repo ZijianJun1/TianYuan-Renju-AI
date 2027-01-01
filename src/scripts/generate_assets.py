@@ -128,8 +128,6 @@ def synth_tick() -> list[float]:
 
 
 def bake_glass_shader() -> None:
-    frag = OPAL_DIR / "glass.frag"
-    qsb_out = OPAL_DIR / "glass.frag.qsb"
     qsb_exe: Path | None = None
     try:
         import PySide6  # type: ignore
@@ -144,14 +142,19 @@ def bake_glass_shader() -> None:
         if which_qsb:
             qsb_exe = Path(which_qsb)
 
-    if qsb_exe is not None and qsb_exe.is_file():
-        cmd = [str(qsb_exe), "--glsl", "100es,120,150", "--hlsl", "50", "--msl", "12", "-o", str(qsb_out), str(frag)]
-        subprocess.run(cmd, check=True)
-        print(f"Baked shader: {qsb_out} ({qsb_out.stat().st_size:,} bytes)")
-    elif qsb_out.is_file():
-        print(f"Using existing prebaked shader: {qsb_out} ({qsb_out.stat().st_size:,} bytes)")
-    else:
-        raise FileNotFoundError("PySide6 qsb tool not found and glass.frag.qsb does not exist.")
+    for stem in ("glass.frag", "droplet_lens.frag"):
+        frag = OPAL_DIR / stem
+        qsb_out = OPAL_DIR / f"{stem}.qsb"
+        if not frag.is_file():
+            continue
+        if qsb_exe is not None and qsb_exe.is_file():
+            cmd = [str(qsb_exe), "--glsl", "100es,120,150", "--hlsl", "50", "--msl", "12", "-o", str(qsb_out), str(frag)]
+            subprocess.run(cmd, check=True)
+            print(f"Baked shader: {qsb_out} ({qsb_out.stat().st_size:,} bytes)")
+        elif qsb_out.is_file():
+            print(f"Using existing prebaked shader: {qsb_out} ({qsb_out.stat().st_size:,} bytes)")
+        else:
+            raise FileNotFoundError(f"PySide6 qsb tool not found and {qsb_out.name} does not exist.")
 
 
 def main() -> None:

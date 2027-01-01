@@ -327,6 +327,7 @@ Item {
             spacing: 10
 
             RowLayout {
+                z: 10
                 Layout.fillWidth: true
                 spacing: 6
                 OpalTabs {
@@ -351,14 +352,18 @@ Item {
                     visible: arenaPage.inspectorTab === 0
                     Layout.fillWidth: true
                     Layout.fillHeight: true
+                    Layout.leftMargin: -12
+                    Layout.rightMargin: -12
                     clip: true
-                    contentHeight: cfgCol.implicitHeight + 6
+                    contentHeight: cfgCol.implicitHeight + 14
                     boundsBehavior: Flickable.DragAndOvershootBounds
                     ScrollBar.vertical: OpalScrollBar {}
 
                     ColumnLayout {
                         id: cfgCol
-                        width: parent.width - 4
+                        x: 12
+                        y: 4
+                        width: parent.width - 24
                         spacing: 12
 
                         ColumnLayout {

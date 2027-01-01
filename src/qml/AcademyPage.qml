@@ -89,6 +89,7 @@ Flickable {
                 spacing: 12
 
                 GridLayout {
+                    z: 10
                     Layout.fillWidth: true
                     columns: acadPage.width >= 860 ? 2 : 1
                     columnSpacing: 12; rowSpacing: 8

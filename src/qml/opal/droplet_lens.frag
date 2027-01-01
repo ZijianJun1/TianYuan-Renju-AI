@@ -73,9 +73,9 @@ void main() {
     // Smooth anti-aliased stadium clip
     float mask = 1.0 - smoothstep(-0.75, 0.75, d);
 
-    // Wide circular-dome glass bevel (~30% of droplet height)
+    // Wide circular-dome glass bevel (~30% of droplet height, exact 1:1 mobile ratio)
     float minDim = min(size.x, size.y);
-    float bevelW = clamp(minDim * 0.30, 8.5, 22.0);
+    float bevelW = clamp(minDim * 0.30, 10.5, 22.0);
     float edgeDist = max(-d, 0.0);
     float tEdge = clamp(1.0 - edgeDist / bevelW, 0.0, 1.0);
 

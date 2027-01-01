@@ -127,17 +127,17 @@ AbstractButton {
         running: false
         onTriggered: {
             var dt = toggle.clampVal(frameTime, 0.002, 0.033)
-            var h = dt * 0.5
-            for (var s = 0; s < 2; s++) {
+            var h = dt * 0.25
+            for (var s = 0; s < 4; s++) {
                 if (toggle.springActive) {
-                    var fP = ((toggle.targetPos - toggle.pos) * 240.0 - toggle.posVel * 18.0) / 1.1
+                    var fP = (toggle.targetPos - toggle.pos) * 280.0 - toggle.posVel * 29.5
                     toggle.posVel += fP * h
                     toggle.pos += toggle.posVel * h
                 }
-                var fT = (toggle.pos - toggle.tailPos) * 195.0 - toggle.tailVel * 14.2
+                var fT = (toggle.pos - toggle.tailPos) * 210.0 - toggle.tailVel * 24.6
                 toggle.tailVel += fT * h
                 toggle.tailPos += toggle.tailVel * h
-                var fB = -toggle.breath * 128.0 - toggle.breathVel * 9.0
+                var fB = -toggle.breath * 150.0 - toggle.breathVel * 18.6
                 toggle.breathVel += fB * h
                 toggle.breath += toggle.breathVel * h
             }

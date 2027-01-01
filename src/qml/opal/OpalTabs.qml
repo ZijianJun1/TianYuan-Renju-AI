@@ -1,11 +1,11 @@
 import QtQuick
 import QtQuick.Window
 
-// Apple HIG 1:1 Optical Liquid Glass Segmented Slider (Ported from TianYuan Mobile)
+// Apple HIG 1:1 Optical Liquid Glass Segmented Slider (Calibrated to TianYuan Mobile)
 // - Real GPU GLSL/HLSL `droplet_lens.frag.qsb` circular-dome Snell refraction + pearlescent RGB rim fringes
-// - Immediate-layer-only refraction (track shell + curved hairline + active labels; zero noisy page flicker)
-// - Two-Mass Liquid Jelly physics (elastic trailing mass + velvety ~480ms breath oscillator, zero skewX)
-// - Magnetic far-away press chase (no teleporting), drag-without-premature-switch, flick projection & hyperbolic rubber-band
+// - Critically-tuned Apple Fluid Spring (zeta ~ 0.88): silky single-settle landing, ZERO rapid edge oscillation!
+// - Boundary velocity guard: flicking toward an edge NEVER rebounds wildly off the border
+// - Exact mobile crystal droplet proportion (+16% width / +15px height) safely bounded inside card margins (zero clipping!)
 Rectangle {
     id: tabs
     property var labels: []
@@ -31,14 +31,14 @@ Rectangle {
     border.width: 1
     border.color: ink.hair
 
-    // ---- Physics & Gesture State (Exact 1:1 Mobile Coefficients) ----
+    // ---- Physics & Gesture State (Critically-Tuned Apple Fluid Damping — ZERO Multi-Bounce!) ----
     property real pos: Math.max(0, Math.min(maxIdx, current))
     property real posVel: 0.0
     property real targetPos: Math.max(0, Math.min(maxIdx, current))
     property bool springActive: false
     property bool chaseMode: false
 
-    // Mass 1 (Elastic trailing mass) & Mass 2 (Velvety breath oscillator)
+    // Mass 1 (Elastic trailing mass, zeta=0.85) & Mass 2 (Velvety breath oscillator, zeta=0.76)
     property real tailPos: Math.max(0, Math.min(maxIdx, current))
     property real tailVel: 0.0
     property real prevLeadPos: Math.max(0, Math.min(maxIdx, current))
@@ -49,7 +49,7 @@ Rectangle {
     property real edgeTension: 0.0
     property real smoothEdgeTension: 0.0
 
-    // Computed area-preserving geometric deformation (no skewX!)
+    // Computed area-preserving geometric deformation (ZERO skewX shearing!)
     property real jellyScaleX: 1.0
     property real jellyScaleY: 1.0
     property real jellyLagPx: 0.0
@@ -67,17 +67,18 @@ Rectangle {
     property real lastMoveMs: 0.0
     property real dragVelPx: 0.0
     property bool _initialized: false
+    property bool _suppressExternalGlide: false
 
     function clampVal(v, lo, hi) { return v < lo ? lo : (v > hi ? hi : v) }
 
     function easeOutBack(t) {
-        var s = 1.70158
+        var s = 1.35
         var u = t - 1.0
         return 1.0 + u * u * ((s + 1.0) * u + s)
     }
 
     function rubberBand(raw, mx, lim) {
-        var coeff = 0.55
+        var coeff = 0.45
         if (raw < 0.0) {
             var overL = -raw
             return -(overL * coeff * lim) / (lim + overL * coeff)
@@ -97,20 +98,20 @@ Rectangle {
         }
         var lag = pos - tailPos
         function evalGeom(gain) {
-            var lagStretch = clampVal(Math.abs(lag) * 0.22 * gain, 0.0, 0.12)
-            var velStretch = clampVal(Math.min(Math.abs(tailVel), 10.0) * 0.005 * gain, 0.0, 0.045)
-            var accelKick = clampVal(Math.min(Math.abs(leadAccel), 40.0) * 0.0006 * gain, 0.0, 0.025)
-            var edgeStretch = clampVal(Math.abs(smoothEdgeTension) * 0.085 * gain, 0.0, 0.085)
-            var breathWobble = clampVal(breath * 0.58 * gain, -0.07, 0.085)
-            var stretch = clampVal(lagStretch + velStretch + accelKick + edgeStretch + breathWobble, -0.07, 0.17)
+            var lagStretch = clampVal(Math.abs(lag) * 0.20 * gain, 0.0, 0.11)
+            var velStretch = clampVal(Math.min(Math.abs(tailVel), 8.0) * 0.005 * gain, 0.0, 0.04)
+            var accelKick = clampVal(Math.min(Math.abs(leadAccel), 30.0) * 0.0005 * gain, 0.0, 0.02)
+            var edgeStretch = clampVal(Math.abs(smoothEdgeTension) * 0.055 * gain, 0.0, 0.055)
+            var breathWobble = clampVal(breath * 0.45 * gain, -0.05, 0.065)
+            var stretch = clampVal(lagStretch + velStretch + accelKick + edgeStretch + breathWobble, -0.05, 0.14)
             var sx = 1.0 + stretch
-            var sy = clampVal(1.0 / Math.pow(sx, 0.54), 0.90, 1.05)
-            var lagPx = clampVal(-lag * 4.8 * gain, -6.0, 6.0)
+            var sy = clampVal(1.0 / Math.pow(sx, 0.54), 0.91, 1.04)
+            var lagPx = clampVal(-lag * 3.6 * gain, -4.5, 4.5)
             return [sx, sy, lagPx]
         }
         var gDrop = evalGeom(0.92)
         jellyScaleX = gDrop[0]; jellyScaleY = gDrop[1]; jellyLagPx = gDrop[2]
-        var gRest = evalGeom(0.62)
+        var gRest = evalGeom(0.55)
         restScaleX = gRest[0]; restScaleY = gRest[1]; restLagPx = gRest[2]
     }
 
@@ -129,15 +130,15 @@ Rectangle {
 
     function triggerImpact(strength) {
         if (ink.reduced) return
-        var momentum = clampVal(Math.abs(pos - tailPos) * 1.1 + Math.abs(tailVel) * 0.10, 0.32, 1.05)
-        breathVel -= momentum * strength * 1.15
+        var momentum = clampVal(Math.abs(pos - tailPos) * 0.95 + Math.abs(tailVel) * 0.08, 0.28, 0.90)
+        breathVel -= momentum * strength * 0.95
         ensurePhysicsRunning()
     }
 
     function setEdgeTension(t) {
-        var clamped = clampVal(t, -1.2, 1.2)
+        var clamped = clampVal(t, -1.0, 1.0)
         if (Math.abs(edgeTension) > 0.12 && clamped === 0.0) {
-            breathVel -= clampVal(Math.abs(edgeTension), 0.15, 0.85) * 0.75
+            breathVel -= clampVal(Math.abs(edgeTension), 0.15, 0.75) * 0.55
         }
         if (Math.abs(edgeTension - clamped) > 0.001 || Math.abs(clamped) > 0.001) {
             edgeTension = clamped
@@ -153,7 +154,7 @@ Rectangle {
             return
         }
         lensAnim.to = 1.0
-        lensAnim.duration = 220
+        lensAnim.duration = 210
         lensAnim.start()
     }
 
@@ -165,7 +166,7 @@ Rectangle {
             return
         }
         lensAnim.to = 0.0
-        lensAnim.duration = 380
+        lensAnim.duration = 360
         lensAnim.start()
     }
 
@@ -181,11 +182,11 @@ Rectangle {
         if (withDroplet) {
             activeLabelsSrc.scheduleUpdate()
             bloomLens()
-            settleTimer.interval = 340
+            settleTimer.interval = 310
             settleTimer.restart()
         } else if (!dragging && !pointerDown && (lensVal > 0.0 || lensAnim.running)) {
             if (!settleTimer.running) {
-                settleTimer.interval = 280
+                settleTimer.interval = 240
                 settleTimer.restart()
             }
         }
@@ -195,7 +196,11 @@ Rectangle {
             updateJellyOutputs()
             return
         }
-        if (initVel !== undefined && initVel !== null) posVel = initVel
+        var v = (initVel !== undefined && initVel !== null) ? initVel : posVel
+        // Boundary velocity guard: NEVER launch momentum deeper into left (0) or right (maxIdx) wall!
+        if (dest <= 0.0 && v < 0.0) v = 0.0
+        if (dest >= maxIdx && v > 0.0) v = 0.0
+        posVel = clampVal(v, -6.5, 6.5)
         targetPos = dest
         chaseMode = false
         springActive = true
@@ -204,12 +209,12 @@ Rectangle {
 
     function handleDragX(localX) {
         if (innerW <= 0 || count <= 1) return
-        var limitIdx = clampVal(maxRubberBandPx / Math.max(segW, 1.0), 0.10, 0.28)
+        var limitIdx = clampVal(maxRubberBandPx / Math.max(segW, 1.0), 0.02, 0.05)
         var raw = ((localX - pad) - segW * 0.5) / segW - dragGrabOffset
-        dragGrabOffset *= 0.90
+        dragGrabOffset *= 0.88
 
         var mapped = rubberBand(raw, maxIdx, limitIdx)
-        var edgePull = raw < 0.0 ? clampVal(raw, -1.2, 0.0) : (raw > maxIdx ? clampVal(raw - maxIdx, 0.0, 1.2) : 0.0)
+        var edgePull = raw < 0.0 ? clampVal(raw, -1.0, 0.0) : (raw > maxIdx ? clampVal(raw - maxIdx, 0.0, 1.0) : 0.0)
         setEdgeTension(edgePull)
 
         if (Math.abs(mapped - pos) > 0.16) {
@@ -219,7 +224,7 @@ Rectangle {
             springActive = false
             pos = mapped
             posVel = 0.0
-            var ev = clampVal(dragVelPx / Math.max(segW, 1.0), -12.0, 12.0)
+            var ev = clampVal(dragVelPx / Math.max(segW, 1.0), -10.0, 10.0)
             if (Math.abs(ev) > 0.05) leadVel = leadVel * 0.65 + ev * 0.35
             ensurePhysicsRunning()
         }
@@ -233,13 +238,14 @@ Rectangle {
     }
 
     onCurrentChanged: {
-        if (!_initialized) return
+        if (!_initialized || _suppressExternalGlide) return
         var safe = clampVal(current, 0, maxIdx)
         if (!dragging && Math.abs(targetPos - safe) > 0.01) {
-            glideTo(safe, true, posVel)
+            glideTo(safe, false, posVel)
         }
     }
 
+    onVisibleChanged: if (visible) activeLabelsSrc.scheduleUpdate()
     onLabelsChanged: activeLabelsSrc.scheduleUpdate()
     onWidthChanged: activeLabelsSrc.scheduleUpdate()
     onHeightChanged: activeLabelsSrc.scheduleUpdate()
@@ -271,28 +277,30 @@ Rectangle {
         }
     }
 
-    // Native VSync Two-Mass Liquid Jelly & Spring Flight Integrator (0% CPU when idle!)
+    // Native VSync Critically-Tuned Apple Fluid Physics Integrator (4x sub-stepping -> zero overshoot jitter!)
     FrameAnimation {
         id: physicsTick
         running: false
         onTriggered: {
-            var dt = clampVal(frameTime, 0.002, 0.033)
-            var subSteps = 2
+            var dt = tabs.clampVal(frameTime, 0.002, 0.033)
+            var subSteps = 4
             var h = dt / subSteps
             for (var s = 0; s < subSteps; s++) {
                 if (tabs.springActive) {
-                    var kP = tabs.chaseMode ? 330.0 : 195.0
-                    var cP = tabs.chaseMode ? 20.5 : 16.5
-                    var mP = tabs.chaseMode ? 1.05 : 1.15
-                    var fP = ((tabs.targetPos - tabs.pos) * kP - tabs.posVel * cP) / mP
+                    // Near-critically damped Apple spring (zeta = 0.88 glide / 0.90 chase): smooth single settle, ZERO multi-bounce!
+                    var kP = tabs.chaseMode ? 360.0 : 280.0
+                    var cP = tabs.chaseMode ? 34.2 : 29.5
+                    var fP = (tabs.targetPos - tabs.pos) * kP - tabs.posVel * cP
                     tabs.posVel += fP * h
                     tabs.pos += tabs.posVel * h
                 }
-                var fT = (tabs.pos - tabs.tailPos) * 195.0 - tabs.tailVel * 14.2
+                // Trailing jelly mass (zeta = 0.85): silky stretch during glide, zero wobble oscillation
+                var fT = (tabs.pos - tabs.tailPos) * 210.0 - tabs.tailVel * 24.6
                 tabs.tailVel += fT * h
                 tabs.tailPos += tabs.tailVel * h
 
-                var fB = -tabs.breath * 128.0 - tabs.breathVel * 9.0
+                // Velvety breath oscillator (zeta = 0.76): one gentle squash-rebound, zero chatter
+                var fB = -tabs.breath * 150.0 - tabs.breathVel * 18.6
                 tabs.breathVel += fB * h
                 tabs.breath += tabs.breathVel * h
             }
@@ -304,10 +312,10 @@ Rectangle {
             tabs.leadAccel = tabs.leadAccel * 0.78 + instAcc * 0.22
             tabs.prevLeadPos = tabs.pos
 
-            var tBlend = clampVal(1.0 - Math.exp(-dt * 18.0), 0.0, 1.0)
+            var tBlend = tabs.clampVal(1.0 - Math.exp(-dt * 18.0), 0.0, 1.0)
             tabs.smoothEdgeTension += (tabs.edgeTension - tabs.smoothEdgeTension) * tBlend
 
-            if (tabs.springActive && Math.abs(tabs.targetPos - tabs.pos) < 0.001 && Math.abs(tabs.posVel) < 0.005) {
+            if (tabs.springActive && Math.abs(tabs.targetPos - tabs.pos) < 0.0015 && Math.abs(tabs.posVel) < 0.008) {
                 tabs.pos = tabs.targetPos
                 tabs.posVel = 0.0
                 tabs.springActive = false
@@ -318,10 +326,10 @@ Rectangle {
 
             var settled = !tabs.springActive &&
                 !tabs.dragging &&
-                Math.abs(tabs.pos - tabs.tailPos) < 0.0008 &&
-                Math.abs(tabs.tailVel) < 0.004 &&
-                Math.abs(tabs.breath) < 0.0008 &&
-                Math.abs(tabs.breathVel) < 0.004 &&
+                Math.abs(tabs.pos - tabs.tailPos) < 0.001 &&
+                Math.abs(tabs.tailVel) < 0.005 &&
+                Math.abs(tabs.breath) < 0.001 &&
+                Math.abs(tabs.breathVel) < 0.005 &&
                 Math.abs(tabs.leadVel) < 0.02 &&
                 Math.abs(tabs.edgeTension) < 0.001 &&
                 Math.abs(tabs.smoothEdgeTension) < 0.002
@@ -349,7 +357,7 @@ Rectangle {
         height: tabs.innerH
         clip: false
 
-        // Hidden HiDPI Crisp Active-Labels Strip for GPU Shader Refraction (hideSource: true -> zero double render!)
+        // Hidden HiDPI Crisp Active-Labels Strip for GPU Shader Refraction
         Item {
             id: activeLabelsRow
             anchors.fill: parent
@@ -391,13 +399,13 @@ Rectangle {
         Item {
             id: restingThumb
             readonly property real restAlpha: tabs.clampVal(1.0 - tabs.lensVal * 1.15, 0.0, 1.0)
-            readonly property real rPos: tabs.clampVal(tabs.pos, -0.18, tabs.maxIdx + 0.18)
+            readonly property real rPos: tabs.clampVal(tabs.pos, -0.05, tabs.maxIdx + 0.05)
             readonly property real rawW: tabs.segW * tabs.restScaleX
             readonly property real rawH: tabs.innerH * tabs.restScaleY
             readonly property real cx: (rPos + 0.5) * tabs.segW + tabs.restLagPx * 0.5
             readonly property real leftBound: Math.max(0.0, cx - rawW * 0.5)
             readonly property real rightBound: Math.min(tabs.innerW, cx + rawW * 0.5)
-            readonly property real clampedW: Math.max(tabs.segW * 0.72, rightBound - leftBound)
+            readonly property real clampedW: Math.max(tabs.segW * 0.78, rightBound - leftBound)
             visible: tabs.current >= 0 && tabs.labels.length > 0 && restAlpha > 0.01
             opacity: restAlpha
             x: (rightBound - clampedW < 0.0) ? 0.0 : Math.min(leftBound, tabs.innerW - clampedW)
@@ -455,21 +463,22 @@ Rectangle {
             }
         }
 
-        // Layer 3: Geometry-Native Optical Liquid Glass Droplet (Real GPU Snell Refraction + RGB Prism + Jelly!)
+        // Layer 3: Geometry-Native Optical Liquid Glass Droplet (1:1 Mobile Proportions + Safe Panel Bounds!)
         Item {
             id: dropletWrap
             readonly property real rawT: tabs.clampVal(tabs.lensVal, 0.0, 1.0)
             readonly property real popT: ink.reduced ? rawT : tabs.easeOutBack(rawT)
-            readonly property real limitIdx: tabs.clampVal(tabs.maxRubberBandPx / Math.max(tabs.segW, 1.0), 0.02, 0.08)
+            readonly property real limitIdx: tabs.clampVal(tabs.maxRubberBandPx / Math.max(tabs.segW, 1.0), 0.02, 0.05)
             readonly property real clampedPos: tabs.clampVal(tabs.pos, -limitIdx, tabs.maxIdx + limitIdx)
-            readonly property real baseW: tabs.segW + Math.min(10.0, tabs.segW * 0.08) * popT
-            readonly property real baseH: tabs.innerH + 10.0 * popT
-            readonly property real dropW: Math.min(tabs.innerW + 6.0, baseW * tabs.jellyScaleX)
+            readonly property real baseW: tabs.segW + Math.min(18.0, tabs.segW * 0.16) * popT
+            readonly property real baseH: tabs.innerH + 14.5 * popT
+            readonly property real dropW: Math.min(tabs.innerW + 16.0, baseW * tabs.jellyScaleX)
             readonly property real dropH: baseH * tabs.jellyScaleY
-            readonly property real centerX: (clampedPos + 0.5) * tabs.segW + tabs.jellyLagPx * 0.65
+            readonly property real centerX: (clampedPos + 0.5) * tabs.segW + tabs.jellyLagPx * 0.75
             visible: rawT > 0.01 && tabs.labels.length > 0
             z: 99
-            x: tabs.clampVal(centerX - dropW * 0.5, -3.0, tabs.innerW + 3.0 - dropW)
+            // Safe -9px..+9px overhang: matches juicy 16% mobile crystal droplet while NEVER hitting the 12px Flickable clip!
+            x: tabs.clampVal(centerX - dropW * 0.5, -9.0, tabs.innerW + 9.0 - dropW)
             y: (tabs.innerH - dropH) * 0.5
             width: dropW
             height: dropH
@@ -480,7 +489,7 @@ Rectangle {
                 property vector2d dropletSize: Qt.vector2d(width, height)
                 property vector2d dropletInPill: Qt.vector2d(dropletWrap.x, dropletWrap.y)
                 property vector2d pillSize: Qt.vector2d(trackArea.width, trackArea.height)
-                property vector4d pillBg: Qt.vector4d(ink.wash.r, ink.wash.g, ink.wash.b, ink.dark ? Math.min(0.14, ink.wash.a * 0.9) : Math.min(0.22, ink.wash.a))
+                property vector4d pillBg: Qt.vector4d(ink.base.r, ink.base.g, ink.base.b, ink.dark ? 0.45 : 0.25)
                 property real darkMode: ink.dark ? 1.0 : 0.0
                 property real intensity: dropletWrap.rawT
                 property real pillOpacity: 0.96
@@ -488,7 +497,6 @@ Rectangle {
                 fragmentShader: "droplet_lens.frag.qsb"
             }
 
-            // Crisp software fallback if GPU shaders are disabled
             Rectangle {
                 anchors.fill: parent
                 visible: !tabs.useShader
@@ -500,7 +508,7 @@ Rectangle {
         }
     }
 
-    // ---- Unified Touch/Mouse Gesture Layer (Click + Drag + Magnetic Far-Press + Rubber-Band) ----
+    // ---- Unified Touch/Mouse Gesture Layer (Click + Drag + Magnetic Far-Press + Clean Commit) ----
     MouseArea {
         id: dragArea
         anchors.fill: parent
@@ -517,10 +525,9 @@ Rectangle {
             tabs.dragVelPx = 0.0
             tabs.dragGrabOffset = 0.0
             tabs.resetTracking(tabs.pos)
-            tabs.triggerImpact(0.60)
+            tabs.triggerImpact(0.55)
             activeLabelsSrc.scheduleUpdate()
             tabs.bloomLens()
-            // Immediately & smoothly glide the crystal droplet to any far-away pressed segment!
             var pressedIdx = tabs.clampVal(Math.floor((mouse.x - tabs.pad) / Math.max(tabs.segW, 1.0)), 0, tabs.count - 1)
             if (Math.abs(pressedIdx - tabs.pos) > 0.06) {
                 tabs.chaseTarget(pressedIdx)
@@ -532,7 +539,7 @@ Rectangle {
             var now = Date.now()
             var dtMs = Math.max(4, now - tabs.lastMoveMs)
             var instPxVel = ((mouse.x - tabs.lastMoveX) * 1000.0) / dtMs
-            tabs.dragVelPx = tabs.dragVelPx * 0.65 + instPxVel * 0.35
+            tabs.dragVelPx = tabs.dragVelPx * 0.60 + instPxVel * 0.40
             tabs.lastMoveX = mouse.x
             tabs.lastMoveMs = now
 
@@ -558,24 +565,28 @@ Rectangle {
 
             if (wasDragging) {
                 var finalPos = tabs.chaseMode ? tabs.targetPos : tabs.pos
-                var flingVel = tabs.clampVal(tabs.dragVelPx / Math.max(tabs.segW, 1.0), -8.5, 8.5)
-                var projected = Math.abs(flingVel) > 2.2 ? (finalPos + flingVel * 0.055) : finalPos
+                var flingVel = tabs.clampVal(tabs.dragVelPx / Math.max(tabs.segW, 1.0), -6.5, 6.5)
+                var projected = Math.abs(flingVel) > 2.2 ? (finalPos + flingVel * 0.05) : finalPos
                 var snapIdx = tabs.clampVal(Math.round(projected), 0, tabs.count - 1)
                 var launchVel = (tabs.springActive && Math.abs(tabs.posVel) > Math.abs(flingVel)) ? tabs.posVel : flingVel
                 tabs.dragging = false
                 tabs.chaseMode = false
-                tabs.triggerImpact(0.95)
+                tabs.triggerImpact(0.75)
+                tabs._suppressExternalGlide = true
                 if (snapIdx !== tabs.current) {
                     tabs.chosen(snapIdx)
                 }
+                tabs._suppressExternalGlide = false
                 tabs.glideTo(snapIdx, false, launchVel)
                 tabs.settleLens()
             } else {
                 var idx = tabs.clampVal(Math.floor((mouse.x - tabs.pad) / Math.max(tabs.segW, 1.0)), 0, tabs.count - 1)
                 tabs.chaseMode = false
+                tabs._suppressExternalGlide = true
                 if (idx !== tabs.current) {
                     tabs.chosen(idx)
                 }
+                tabs._suppressExternalGlide = false
                 tabs.glideTo(idx, true, tabs.posVel)
             }
         }

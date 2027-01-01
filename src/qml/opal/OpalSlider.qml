@@ -85,12 +85,12 @@ Slider {
         running: false
         onTriggered: {
             var dt = sl.clampVal(frameTime, 0.002, 0.033)
-            var h = dt * 0.5
-            for (var s = 0; s < 2; s++) {
-                var fT = (sl.leadPos - sl.tailPos) * 195.0 - sl.tailVel * 14.2
+            var h = dt * 0.25
+            for (var s = 0; s < 4; s++) {
+                var fT = (sl.leadPos - sl.tailPos) * 210.0 - sl.tailVel * 24.6
                 sl.tailVel += fT * h
                 sl.tailPos += sl.tailVel * h
-                var fB = -sl.breath * 128.0 - sl.breathVel * 9.0
+                var fB = -sl.breath * 150.0 - sl.breathVel * 18.6
                 sl.breathVel += fB * h
                 sl.breath += sl.breathVel * h
             }

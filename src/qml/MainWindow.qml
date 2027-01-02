@@ -558,7 +558,9 @@ ApplicationWindow {
         sourceComponent: Component {
             OpalSheet {
                 id: gameEndSheet
-                width: Math.min(440, desk.width - 60)
+                objectName: "gameEndSheet"
+                padding: 22
+                width: Math.min(Math.max(500, endBtnRow.implicitWidth + 44), desk.width - 48)
                 implicitHeight: endCol.implicitHeight + 44
                 function showResult(title, body) {
                     endTitle.text = title
@@ -572,21 +574,76 @@ ApplicationWindow {
                     spacing: 14
                     RowLayout {
                         Layout.fillWidth: true
-                        OpalText { id: endTitle; size: 17; font.weight: Font.Bold; Layout.fillWidth: true }
-                        OpalButton { glyph: "close"; quiet: true; onClicked: gameEndSheet.close() }
-                    }
-                    OpalText { id: endBody; Layout.fillWidth: true; wrapMode: Text.Wrap; size: 13; color: ink.secondary }
-                    RowLayout {
-                        Layout.fillWidth: true; spacing: 8
-                        Item { Layout.fillWidth: true }
-                        OpalButton { text: "留盘复盘"; onClicked: gameEndSheet.close() }
-                        OpalButton { glyph: "save"; text: "保存棋谱"; onClicked: app.saveCurrentGameToLibrary() }
+                        spacing: 12
+                        OpalText {
+                            id: endTitle
+                            size: 18
+                            font.weight: Font.Bold
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            elide: Text.ElideRight
+                        }
                         OpalButton {
-                            glyph: "radar"; text: "全盘复盘"
+                            glyph: "close"
+                            quiet: true
+                            iconSize: 15
+                            implicitWidth: 30
+                            implicitHeight: 30
+                            curve: 15
+                            hint: "关闭"
+                            onClicked: gameEndSheet.close()
+                        }
+                    }
+                    OpalText {
+                        id: endBody
+                        Layout.fillWidth: true
+                        Layout.bottomMargin: 2
+                        wrapMode: Text.Wrap
+                        size: 13.5
+                        color: ink.secondary
+                    }
+                    Rectangle {
+                        Layout.fillWidth: true
+                        height: 1
+                        color: ink.hair
+                    }
+                    RowLayout {
+                        id: endBtnRow
+                        Layout.fillWidth: true
+                        spacing: 8
+                        OpalButton {
+                            text: "留盘复盘"
+                            size: 12.5
+                            implicitHeight: 34
+                            onClicked: gameEndSheet.close()
+                        }
+                        Item {
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 8
+                        }
+                        OpalButton {
+                            glyph: "save"
+                            iconSize: 15
+                            text: "保存棋谱"
+                            size: 12.5
+                            implicitHeight: 34
+                            onClicked: app.saveCurrentGameToLibrary()
+                        }
+                        OpalButton {
+                            glyph: "radar"
+                            iconSize: 15
+                            text: "全盘复盘"
+                            size: 12.5
+                            implicitHeight: 34
                             onClicked: { gameEndSheet.close(); app.analyzeCurrentGame() }
                         }
                         OpalButton {
-                            glyph: "refresh"; text: "再来一局"; primary: true
+                            glyph: "refresh"
+                            iconSize: 15
+                            text: "再来一局"
+                            size: 12.5
+                            implicitHeight: 34
+                            primary: true
                             onClicked: { gameEndSheet.close(); app.startNewGame("") }
                         }
                     }

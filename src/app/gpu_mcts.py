@@ -543,10 +543,18 @@ class HybridGpuRenjuEngine:
             }
 
         try:
-            # 1. Empty board opening move
-            if move_count == 0 and require_center_first:
-                return _finish(7 * N + 7, (0.52, 0.04, 0.44), 42.0, 1, 1, 7, [7 * N + 7], [
-                    {"r": 7, "c": 7, "coord": "H8", "winProb": 0.54, "policyPrior": 1.0, "threatOwn": 1.0, "pv": ["H8"]}
+            # 1. Empty board opening move (instant optimal center or subtle variety when jitter > 0)
+            if move_count == 0:
+                if require_center_first or jitter <= 0:
+                    op_r, op_c = 7, 7
+                else:
+                    op_r, op_c = random.choice([(7, 7), (7, 6), (7, 8), (6, 7), (8, 7), (6, 6), (8, 8)])
+                op_pos = op_r * N + op_c
+                op_coord = coord_to_str(op_r, op_c)
+                op_wdl = (0.52, 0.04, 0.44) if renju_rule else (0.58, 0.04, 0.38)
+                return _finish(op_pos, op_wdl, 42.0, 1, 1, 7, [op_pos], [
+                    {"r": op_r, "c": op_c, "coord": op_coord, "winProb": op_wdl[0] + 0.5 * op_wdl[1],
+                     "policyPrior": 1.0, "threatOwn": 1.0, "pv": [op_coord]}
                 ], book_hit=True)
 
             g_np = np.asarray(grid, dtype=np.int8).copy()

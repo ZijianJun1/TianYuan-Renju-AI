@@ -21,11 +21,11 @@ Item {
 
     OpalSheet {
         id: delConfirmSheet
-        width: Math.min(390, libPage.width - 48)
-        implicitHeight: delCol.implicitHeight + 40
+        width: Math.min(400, libPage.width - 48)
+        implicitHeight: delCol.implicitHeight + 44
         ColumnLayout {
             id: delCol
-            anchors { fill: parent; margins: 20 }
+            anchors.fill: parent
             spacing: 14
             OpalText { text: "确认删除此棋谱？"; size: 17; font.weight: Font.DemiBold }
             OpalText {

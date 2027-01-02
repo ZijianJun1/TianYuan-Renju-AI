@@ -194,7 +194,7 @@ class TianYuanController(QObject):
 
         # Game state
         self._game_mode = "pvai"  # pvai | pvp | aivai
-        self._rule_preset = "rif_standard"  # rif_standard | rif_classic | swap2_gomoku | freestyle
+        self._rule_preset = "rif_standard"  # rif_standard | renju_free_open | rif_classic | swap2_gomoku | freestyle
         self._human_color = BLACK
         self._ai_level = "master"
         self._grid: list[int] = [EMPTY] * CELLS
@@ -1005,6 +1005,7 @@ class TianYuanController(QObject):
             "branchCount": len(self._branch_moves),
             "protocolPhase": self._protocol_phase,
             "renjuForbidden": self.is_renju_forbidden_active(),
+            "centerFirstRequired": self.is_center_first_required(),
             "aiThinking": self._ai_thinking,
             "aiLiveText": self._ai_live_text,
             "centerZoneRadius": (1 if len(self._moves) == 1 else (2 if len(self._moves) == 2 else 0)) if self._protocol_phase == "rif_place3" else 0,
@@ -1018,11 +1019,17 @@ class TianYuanController(QObject):
     def arenaInfo(self) -> dict[str, Any]:
         b_name, w_name = self._player_names()
         renju = self.is_renju_forbidden_active()
+        center_req = self.is_center_first_required()
         op = self._current_opening
         if op:
             op_label = f"{op['code']} {op['name']}局 ({op['type']})"
         elif len(self._moves) == 0:
-            op_label = "待开局 · 首手天元 H8" if self.is_center_first_required() else "待开局 · 任意落子"
+            if center_req:
+                op_label = "待开局 · 首手天元 H8"
+            elif renju:
+                op_label = "有禁手自由开局 · 任意起手"
+            else:
+                op_label = "无禁手自由开局 · 任意落子"
         else:
             op_label = "开局布子中" if len(self._moves) < 3 else "自由定式展开"
 
@@ -1032,6 +1039,15 @@ class TianYuanController(QObject):
             turn_text = self._win_reason
         elif self._view_step < len(self._moves):
             turn_text = f"复盘浏览 ({self._view_step}/{len(self._moves)}) · 点击空点可试下变化"
+        elif self._protocol_phase == "swap2_place3" and self._game_mode == "pvai" and self._tentative_black_is_human:
+            side_c = "黑" if self._turn == BLACK else "白"
+            turn_text = f"Swap2 假先摆第 {len(self._moves) + 1}/3 手 ({side_c})"
+        elif self._protocol_phase == "rif_place3" and self._game_mode == "pvai" and self._tentative_black_is_human:
+            side_c = "黑" if self._turn == BLACK else "白"
+            turn_text = f"RIF 开局摆第 {len(self._moves) + 1}/3 手 ({side_c})"
+        elif self._protocol_phase == "swap2_place5" and self._game_mode == "pvai" and not self._tentative_black_is_human:
+            side_c = "黑" if self._turn == BLACK else "白"
+            turn_text = f"Swap2 追加第 {len(self._moves) + 1}/5 手 ({side_c})"
         else:
             turn_text = "轮到黑方行棋" if self._turn == BLACK else "轮到白方行棋"
 
@@ -1059,7 +1075,7 @@ class TianYuanController(QObject):
             "aiLevel": self._ai_level,
             "blackName": b_name,
             "whiteName": w_name,
-            "blackSub": "禁手生效 · 三三 / 四四 / 长连" if renju else "无禁手 · 连五获胜",
+            "blackSub": ("禁手生效 · 三三 / 四四 / 长连" if center_req else "黑禁手 · 三三/四四/长连 · 任意起手") if renju else "无禁手 · 连五获胜",
             "whiteSub": "无禁手 · 长连算胜 · 可抓禁" if renju else "无禁手 · 连五获胜",
             "activeTurn": self._effective_turn(),
             "gameOver": self._game_over,
@@ -1075,6 +1091,7 @@ class TianYuanController(QObject):
             "viewStep": self._view_step,
             "aiThinking": self._ai_thinking,
             "renjuActive": renju,
+            "centerFirstRequired": center_req,
             "branchActive": self._branch_active,
             "protocol": protocol_info,
             "history": history_list,
@@ -1319,7 +1336,7 @@ class TianYuanController(QObject):
     # Rules Helpers & Protocol Logic
     # ------------------------------------------------------------------
     def is_renju_forbidden_active(self) -> bool:
-        return self._rule_preset in ("rif_standard", "rif_classic")
+        return self._rule_preset in ("rif_standard", "renju_free_open", "rif_classic")
 
     def is_center_first_required(self) -> bool:
         return self._rule_preset in ("rif_standard", "rif_classic")
@@ -1368,7 +1385,8 @@ class TianYuanController(QObject):
         if ph == "rif_place3":
             step = len(self._moves) + 1
             zone = "天元 H8" if step == 1 else ("中央 3×3 区域" if step == 2 else "中央 5×5 区域")
-            return {"visible": True, "text": f"RIF 指定开局 · 请假黑方落第 {step}/3 手（须落于{zone}）", "actions": []}
+            acts = [{"id": "rif_ai_open", "label": "由 AI 摆前 3 手", "primary": False}] if (self._game_mode == "pvai" and self._tentative_black_is_human) else []
+            return {"visible": True, "text": f"RIF 指定开局 · 请假黑方为双方摆第 {step}/3 手（须落于{zone}），摆完后决定是否交换", "actions": acts}
         if ph == "rif_swap3":
             op_s = f"{self._current_opening['code']} {self._current_opening['name']}局" if self._current_opening else "前三手"
             return {
@@ -1386,7 +1404,18 @@ class TianYuanController(QObject):
         if ph == "rif_pick5":
             return {"visible": True, "text": "RIF 五手择一 · 请白方点击棋盘上的 5A 或 5B 保留其一作为正式第 5 手", "actions": []}
         if ph == "swap2_place3":
-            return {"visible": True, "text": f"Swap2 开局 · 请假先方任意摆出前 3 手（当前第 {len(self._moves) + 1}/3 手）", "actions": []}
+            step = len(self._moves) + 1
+            side_c = "黑子" if self._turn == BLACK else "白子"
+            if self._game_mode == "pvai" and self._tentative_black_is_human:
+                return {
+                    "visible": True,
+                    "text": f"Swap2 锦标赛协议 · 请您先为双方摆出前 3 手（当前第 {step}/3 手 {side_c}），摆完由 AI 选边：",
+                    "actions": [
+                        {"id": "s2_ai_open", "label": "由 AI 摆前 3 手", "primary": False},
+                        {"id": "s2_to_freestyle", "label": "切自由无禁手", "primary": True},
+                    ],
+                }
+            return {"visible": True, "text": f"Swap2 开局 · 假先方任意摆出前 3 手（当前第 {step}/3 手 {side_c}）", "actions": []}
         if ph == "swap2_choice3":
             return {
                 "visible": True,
@@ -1398,7 +1427,8 @@ class TianYuanController(QObject):
                 ],
             }
         if ph == "swap2_place5":
-            return {"visible": True, "text": f"Swap2 五手追加 · 请继续摆出第 {len(self._moves) + 1}/5 手", "actions": []}
+            side_c = "黑子" if self._turn == BLACK else "白子"
+            return {"visible": True, "text": f"Swap2 五手追加 · 请继续摆出第 {len(self._moves) + 1}/5 手（{side_c}），完成后由对方选色", "actions": []}
         if ph == "swap2_choice5":
             return {
                 "visible": True,
@@ -1440,9 +1470,11 @@ class TianYuanController(QObject):
 
     @Slot(str)
     def setRulePreset(self, preset: str) -> None:
-        if preset not in ("rif_standard", "rif_classic", "swap2_gomoku", "freestyle"):
+        if preset not in ("rif_standard", "renju_free_open", "rif_classic", "swap2_gomoku", "freestyle"):
             return
         self._rule_preset = preset
+        if preset in ("freestyle", "swap2_gomoku") and self.is_gpu_active() and self._gpu_freestyle_engine is None:
+            threading.Thread(target=self._ensure_gpu_freestyle, name="renju-fs-preload", daemon=True).start()
         self.startNewGame("")
 
     @Slot(int)
@@ -1510,7 +1542,7 @@ class TianYuanController(QObject):
             self._protocol_phase = "normal"
             if preset_op:
                 self._apply_preset_3_stones(preset_op)
-            elif self._game_mode == "aivai" and self.is_renju_forbidden_active():
+            elif self._game_mode == "aivai" and self.is_center_first_required():
                 self._apply_preset_3_stones(RIF_OPENINGS[self._cricket_cursor % 26])
                 self._cricket_cursor += 1
 
@@ -1603,6 +1635,17 @@ class TianYuanController(QObject):
             self._handle_rif_swap(False, False)
         elif action_id == "rif_swap":
             self._handle_rif_swap(True, False)
+        elif action_id == "rif_ai_open":
+            if self._protocol_phase == "rif_place3" and self._game_mode == "pvai":
+                self._human_color = WHITE
+                self.startNewGame("")
+        elif action_id == "s2_ai_open":
+            if self._protocol_phase == "swap2_place3" and self._game_mode == "pvai":
+                self._human_color = WHITE
+                self.startNewGame("")
+        elif action_id == "s2_to_freestyle":
+            self.setRulePreset("freestyle")
+            self.toast.emit("已切换至「自由无禁手五子棋」，直接与 AI 轮流对弈", "good")
         elif action_id == "s2_white":
             self._handle_swap2("take_white", False)
         elif action_id == "s2_black":
@@ -1718,12 +1761,12 @@ class TianYuanController(QObject):
 
         if search_val_black is None:
             if self.is_gpu_active() and self._gpu_engine is not None:
-                ev_eng = self._gpu_engine
-                if not renju:
-                    fs_e = self._ensure_gpu_freestyle()
-                    if fs_e is not None:
-                        ev_eng = fs_e
-                wb, wd, ww = ev_eng.eval_wdl(self._grid, self._turn, renju)
+                if renju:
+                    wb, wd, ww = self._gpu_engine.eval_wdl(self._grid, self._turn, True)
+                elif self._gpu_freestyle_engine is not None:
+                    wb, wd, ww = self._gpu_freestyle_engine.eval_wdl(self._grid, self._turn, False)
+                else:
+                    wb, wd, ww = self.engine.eval_wdl(self._grid, len(self._moves), self._turn, False, 0)
             else:
                 wb, wd, ww = self.engine.eval_wdl(self._grid, len(self._moves), self._turn, renju, 0)
             self._wdl_black, self._wdl_draw, self._wdl_white = wb, wd, ww
@@ -1856,6 +1899,8 @@ class TianYuanController(QObject):
         self._refresh_forbidden_map()
         self.boardChanged.emit()
         self.arenaChanged.emit()
+        if self._game_mode == "pvai" and self._protocol_phase == "normal" and self._turn != self._human_color:
+            self._schedule_next_turn_if_needed()
 
     @Slot()
     def requestHint(self) -> None:
@@ -1890,19 +1935,23 @@ class TianYuanController(QObject):
 
         def worker() -> None:
             exact_five = (self._rule_preset == "swap2_gomoku")
-            target_gpu = self._gpu_engine
-            if use_gpu and not renju:
-                fs = self._ensure_gpu_freestyle()
-                if fs is not None:
-                    fs.clear_stop()
-                    target_gpu = fs
-            if use_gpu and target_gpu is not None:
-                res = target_gpu.search(
-                    cur_grid, move_cnt, turn, renju, center_req,
-                    prof["max_depth"], prof["width"], prof["vcf_plies"], prof["vct_plies"],
-                    prof["soft_time_ms"], prof["hard_time_ms"], prof["style"], 0, True, exact_five,
-                )
-            else:
+            res = None
+            try:
+                target_gpu = self._gpu_engine
+                if use_gpu and not renju:
+                    fs = self._ensure_gpu_freestyle()
+                    if fs is not None:
+                        fs.clear_stop()
+                        target_gpu = fs
+                if use_gpu and target_gpu is not None:
+                    res = target_gpu.search(
+                        cur_grid, move_cnt, turn, renju, center_req,
+                        prof["max_depth"], prof["width"], prof["vcf_plies"], prof["vct_plies"],
+                        prof["soft_time_ms"], prof["hard_time_ms"], prof["style"], 0, True, exact_five,
+                    )
+            except Exception:
+                res = None
+            if res is None:
                 res = self.engine.search(cur_grid, move_cnt, turn, renju, center_req, prof)
             res["_isHint"] = True
             self._aiDone.emit(req_id, res)
@@ -2151,15 +2200,15 @@ class TianYuanController(QObject):
     def _ai_do_swap2_choice(self) -> None:
         if self._protocol_phase not in ("swap2_choice3", "swap2_choice5") or self._game_over:
             return
-        bv = None
-        if self.is_gpu_active():
-            fs = self._ensure_gpu_freestyle()
-            if fs is not None:
-                wb, _wd, ww = fs.eval_wdl(self._grid, self._turn, renju_rule=False)
-                bv = wb - ww
-        if bv is None:
-            bv = self.engine.eval_position(self._grid, len(self._moves), self._turn, False, 0)
-        self._handle_swap2("take_black" if bv > 0.08 else "take_white", True)
+        bv = self.engine.eval_position(self._grid, len(self._moves), self._turn, False, 0)
+        if self.is_gpu_active() and self._gpu_freestyle_engine is not None:
+            try:
+                wb, _wd, ww = self._gpu_freestyle_engine.eval_wdl(self._grid, self._turn, renju_rule=False)
+                # Blend freestyle NN signal with structural eval to avoid blind 100% take_black bias
+                bv = 0.5 * (wb - ww - 0.65) + 0.5 * bv
+            except Exception:
+                pass
+        self._handle_swap2("take_black" if bv > 0.14 else "take_white", True)
 
     def _handle_rif_swap(self, do_swap: bool, by_ai: bool) -> None:
         if do_swap:
@@ -2184,7 +2233,14 @@ class TianYuanController(QObject):
             if self._game_mode == "pvai":
                 self._human_color = (WHITE if took_black else BLACK) if by_ai else (BLACK if took_black else WHITE)
             self._protocol_phase = "normal"
-            self.toast.emit(f"{'AI ' if by_ai else ''}在 Swap2 阶段选择了【{'执黑' if took_black else '执白'}】", "good")
+            if self._game_mode == "pvai":
+                next_who = "轮到您落子" if self._turn == self._human_color else "AI 正在落子"
+                self.toast.emit(
+                    f"Swap2 选边完成：{'AI ' if by_ai else '您'}选择【{'执黑' if took_black else '执白'}】，现{next_who}",
+                    "good",
+                )
+            else:
+                self.toast.emit(f"{'AI ' if by_ai else ''}在 Swap2 阶段选择了【{'执黑' if took_black else '执白'}】", "good")
         self.boardChanged.emit()
         self.arenaChanged.emit()
         self._schedule_next_turn_if_needed()
@@ -2230,7 +2286,13 @@ class TianYuanController(QObject):
             self._ai_live_timer.stop()
             return
         use_gpu = self.is_gpu_active() and self._gpu_engine is not None
-        lv = self._gpu_engine.get_search_live() if use_gpu else self.engine.get_search_live()
+        active_gpu = self._gpu_engine
+        if use_gpu:
+            if not self.is_renju_forbidden_active() and self._gpu_freestyle_engine is not None:
+                active_gpu = self._gpu_freestyle_engine
+            elif self._ai_level == "pro_human" and self._gpu_pro_human_engine is not None:
+                active_gpu = self._gpu_pro_human_engine
+        lv = active_gpu.get_search_live() if (use_gpu and active_gpu is not None) else self.engine.get_search_live()
         if lv["active"]:
             el_s = lv["elapsedMs"] / 1000.0
             sb_s = lv["softBudgetMs"] / 1000.0
@@ -2303,28 +2365,32 @@ class TianYuanController(QObject):
             exact_five = (self._rule_preset == "swap2_gomoku")
 
             def worker() -> None:
-                if want_gpu and self._gpu_warming and not self._gpu_boot_evt.is_set():
-                    self._gpu_boot_evt.wait(timeout=4.5)
-                run_on_gpu = want_gpu and self._gpu_engine is not None
-                target_gpu_eng = self._gpu_engine
-                if run_on_gpu and not renju:
-                    # Plan B Dual-Specialist Routing: Freestyle / Swap2 -> Dedicated 12.6M Pure-STM Freestyle Master!
-                    fs = self._ensure_gpu_freestyle()
-                    if fs is not None:
-                        fs.clear_stop()
-                        target_gpu_eng = fs
-                elif run_on_gpu and prof_key == "pro_human":
-                    ph = self._ensure_gpu_pro_human()
-                    if ph is not None:
-                        ph.clear_stop()
-                        target_gpu_eng = ph
-                if run_on_gpu and target_gpu_eng is not None:
-                    res = target_gpu_eng.search(
-                        grid_copy, move_cnt, color, renju, center_req,
-                        prof["max_depth"], prof["width"], prof["vcf_plies"], prof["vct_plies"],
-                        prof["soft_time_ms"], prof["hard_time_ms"], prof["style"], prof.get("jitter", 0), True, exact_five,
-                    )
-                else:
+                res = None
+                try:
+                    if want_gpu and self._gpu_warming and not self._gpu_boot_evt.is_set():
+                        self._gpu_boot_evt.wait(timeout=4.5)
+                    run_on_gpu = want_gpu and self._gpu_engine is not None
+                    target_gpu_eng = self._gpu_engine
+                    if run_on_gpu and not renju:
+                        # Plan B Dual-Specialist Routing: Freestyle / Swap2 -> Dedicated Pure-STM Freestyle Master!
+                        fs = self._ensure_gpu_freestyle()
+                        if fs is not None:
+                            fs.clear_stop()
+                            target_gpu_eng = fs
+                    elif run_on_gpu and prof_key == "pro_human":
+                        ph = self._ensure_gpu_pro_human()
+                        if ph is not None:
+                            ph.clear_stop()
+                            target_gpu_eng = ph
+                    if run_on_gpu and target_gpu_eng is not None:
+                        res = target_gpu_eng.search(
+                            grid_copy, move_cnt, color, renju, center_req,
+                            prof["max_depth"], prof["width"], prof["vcf_plies"], prof["vct_plies"],
+                            prof["soft_time_ms"], prof["hard_time_ms"], prof["style"], prof.get("jitter", 0), True, exact_five,
+                        )
+                except Exception:
+                    res = None
+                if res is None:
                     res = self.engine.search(grid_copy, move_cnt, color, renju, center_req, prof)
                 res["_isHint"] = False
                 self._aiDone.emit(req_id, res)

@@ -391,7 +391,9 @@ Item {
                                 OpalText { text: "玩家执子"; size: 11.5; color: ink.secondary }
                                 OpalTabs {
                                     Layout.fillWidth: true
-                                    labels: ["执黑先行 (有禁手)", "执白后行 (可抓禁)"]
+                                    labels: info.renjuActive
+                                            ? ["执黑先行 (有禁手)", "执白后行 (可抓禁)"]
+                                            : ["执黑先行 (无禁手)", "执白后行 (无禁手)"]
                                     current: info.humanColor === 1 ? 0 : 1
                                     onChosen: function(i) { app.setHumanColor(i === 0 ? 1 : 2) }
                                 }
@@ -586,7 +588,9 @@ Item {
                                     OpalText {
                                         id: rTag; anchors.centerIn: parent; size: 10.5; font.weight: Font.DemiBold
                                         color: info.renjuActive ? ink.bad : ink.good
-                                        text: info.renjuActive ? "黑方禁手生效" : "黑白无禁手"
+                                        text: info.renjuActive
+                                              ? (info.centerFirstRequired ? "黑禁手 · 天元起手" : "黑禁手 · 任意起手")
+                                              : "黑白无禁手"
                                     }
                                 }
                             }
@@ -594,10 +598,11 @@ Item {
                                 Layout.fillWidth: true
                                 currentVal: info.rulePreset
                                 choices: [
-                                    { id: "rif_standard", name: "RIF 国际连珠标准 (黑禁手 · 天元起手)" },
-                                    { id: "rif_classic",  name: "RIF 世锦赛经典 (26开局 + 三手交换 + 五手两打)" },
-                                    { id: "swap2_gomoku", name: "Swap2 国际五子棋锦标赛 (无禁手 · 二次交换)" },
-                                    { id: "freestyle",    name: "自由无禁手五子棋 (五连即胜)" }
+                                    { id: "rif_standard",    name: "RIF 国际连珠标准",   sub: "黑方三三/四四/长连禁手 · 强制首手天元 H8",   tag: "有禁手", buttonText: "RIF 国际连珠标准 (黑禁手 · 天元起手)" },
+                                    { id: "renju_free_open", name: "有禁手 · 自由开局",  sub: "黑方三三/四四/长连禁手 · 不强制天元起手",     tag: "有禁手", buttonText: "有禁手自由开局 (黑禁手 · 任意起手)" },
+                                    { id: "freestyle",       name: "自由无禁手五子棋",   sub: "黑白均无禁手 · 任意起手 · 五连即胜 (直接对弈)", tag: "无禁手", buttonText: "自由无禁手五子棋 (无禁手 · 五连即胜)" },
+                                    { id: "rif_classic",     name: "RIF 世锦赛经典协议", sub: "假先方自摆前3手 · 三手交换 + 五手两打",       tag: "锦标赛", buttonText: "RIF 世锦赛经典 (假先摆3手 · 三手交换)" },
+                                    { id: "swap2_gomoku",    name: "Swap2 锦标赛协议",   sub: "无禁手 · 假先方自摆前3手 · 二次交换选边",     tag: "锦标赛", buttonText: "Swap2 锦标赛 (无禁手 · 假先摆3手)" }
                                 ]
                                 onChosen: function(v) { app.setRulePreset(String(v)) }
                             }
@@ -625,6 +630,7 @@ Item {
                                     OpalText { text: "禁手裁决"; size: 11; color: ink.secondary }
                                     OpalChoice {
                                         Layout.fillWidth: true
+                                        enabled: info.renjuActive
                                         currentVal: app.options.forbiddenEnforce
                                         choices: [
                                             { id: "block", name: "防误触拦截" },

@@ -18,7 +18,7 @@ Popup {
         sampleContent: true
         frosted: true
         curve: 22
-        veilOpacity: ink.dark ? 0.72 : 0.80
+        veilOpacity: ink.dark ? 0.84 : 0.88
         region: Qt.rect(dialog.x, dialog.y, dialog.width, dialog.height)
     }
 

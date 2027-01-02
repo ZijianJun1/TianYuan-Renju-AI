@@ -54,7 +54,8 @@ AbstractButton {
     property bool _suppressExternalGlide: false
 
     function clampVal(v, lo, hi) { return v < lo ? lo : (v > hi ? hi : v) }
-    function easeOutBack(t) { var s = 1.70158; var u = t - 1.0; return 1.0 + u * u * ((s + 1.0) * u + s) }
+    function smoothTanh(x) { if (x > 6.0) return 1.0; if (x < -6.0) return -1.0; var e = Math.exp(2.0 * x); return (e - 1.0) / (e + 1.0) }
+    function easeOutBack(t) { var s = 1.65; var u = t - 1.0; return 1.0 + u * u * ((s + 1.0) * u + s) }
 
     function rubberBand(raw) {
         var lim = 0.24
@@ -72,8 +73,8 @@ AbstractButton {
     }
 
     function evalSpring(tSec) {
-        // Exact mobile _spring: mass=1.15, stiffness=205, damping=16.8
-        var m = 1.15, k = 205.0, c = 16.8
+        // Exact analytical single-arrival fluid spring (m=1.15, k=205, c=21.8 -> zeta=0.71, ZERO edge chatter!)
+        var m = 1.15, k = 205.0, c = 21.8
         var d0 = springStart - springTarget
         var v0 = springInitVel
         var r = -c / (2.0 * m)
@@ -91,15 +92,17 @@ AbstractButton {
 
     function updateGeom() {
         if (ink.reduced) { jellyScaleX = 1.0; jellyScaleY = 1.0; return }
-        var lag = Math.abs(pos - tailPos)
-        var lagStretch = clampVal(lag * 0.22, 0.0, 0.12)
-        var velStretch = clampVal(Math.min(Math.abs(tailVel), 10.0) * 0.005, 0.0, 0.045)
-        var accelKick = clampVal(Math.min(Math.abs(leadAccel), 40.0) * 0.0006, 0.0, 0.025)
-        var edgeStretch = clampVal(Math.abs(smoothEdgeTension) * 0.085, 0.0, 0.085)
-        var breathWobble = clampVal(breath * 0.58, -0.07, 0.085)
-        var stretch = clampVal(lagStretch + velStretch + accelKick + edgeStretch + breathWobble, -0.07, 0.17)
+        var lag = pos - tailPos
+        var tensionBlend = 0.25 + 0.75 * smoothTanh((lag * tailVel) * 4.5)
+        var signedAccel = leadAccel * smoothTanh(leadVel * 1.4)
+        var lagStretch = clampVal(Math.abs(lag) * tensionBlend * 0.28, -0.075, 0.135)
+        var velStretch = clampVal(Math.min(Math.abs(tailVel), 10.0) * 0.0075, 0.0, 0.055)
+        var accelKick = clampVal(clampVal(signedAccel, -50.0, 50.0) * 0.0013, -0.048, 0.048)
+        var edgeSquish = clampVal(-Math.abs(smoothEdgeTension) * 0.065, -0.065, 0.0)
+        var breathWobble = clampVal(breath * 0.68, -0.095, 0.10)
+        var stretch = clampVal(lagStretch + velStretch + accelKick + edgeSquish + breathWobble, -0.10, 0.20)
         jellyScaleX = 1.0 + stretch
-        jellyScaleY = clampVal(1.0 / Math.pow(jellyScaleX, 0.54), 0.90, 1.05)
+        jellyScaleY = clampVal(1.0 / Math.pow(jellyScaleX, 0.56), 0.89, 1.07)
     }
 
     function bloomLens() {
@@ -181,12 +184,12 @@ AbstractButton {
                     toggle.pos = toggle.springTarget; toggle.posVel = 0; toggle.springActive = false
                 }
             }
-            var h = dt * 0.5
-            for (var s = 0; s < 2; s++) {
-                var fT = (toggle.pos - toggle.tailPos) * 195.0 - toggle.tailVel * 14.2
+            var h = dt * 0.25
+            for (var s = 0; s < 4; s++) {
+                var fT = (toggle.pos - toggle.tailPos) * 165.0 - toggle.tailVel * 12.2
                 toggle.tailVel += fT * h
                 toggle.tailPos += toggle.tailVel * h
-                var fB = -toggle.breath * 128.0 - toggle.breathVel * 9.0
+                var fB = -toggle.breath * 115.0 - toggle.breathVel * 7.6
                 toggle.breathVel += fB * h
                 toggle.breath += toggle.breathVel * h
             }

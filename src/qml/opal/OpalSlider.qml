@@ -30,7 +30,8 @@ Slider {
     property real jellyLagPx: 0.0
 
     function clampVal(v, lo, hi) { return v < lo ? lo : (v > hi ? hi : v) }
-    function easeOutBack(t) { var s = 1.70158; var u = t - 1.0; return 1.0 + u * u * ((s + 1.0) * u + s) }
+    function smoothTanh(x) { if (x > 6.0) return 1.0; if (x < -6.0) return -1.0; var e = Math.exp(2.0 * x); return (e - 1.0) / (e + 1.0) }
+    function easeOutBack(t) { var s = 1.65; var u = t - 1.0; return 1.0 + u * u * ((s + 1.0) * u + s) }
 
     function ensureTicking() {
         if (!slPhysics.running) {
@@ -44,15 +45,17 @@ Slider {
             jellyScaleX = 1.0; jellyScaleY = 1.0; jellyLagPx = 0.0
             return
         }
-        var lag = (leadPos - tailPos) * 4.5
-        var lagStretch = clampVal(Math.abs(lag) * 0.22, 0.0, 0.12)
-        var velStretch = clampVal(Math.min(Math.abs(tailVel) * 4.0, 10.0) * 0.005, 0.0, 0.045)
-        var accelKick = clampVal(Math.min(Math.abs(leadAccel) * 2.5, 40.0) * 0.0006, 0.0, 0.025)
-        var breathWobble = clampVal(breath * 0.58, -0.07, 0.085)
-        var stretch = clampVal(lagStretch + velStretch + accelKick + breathWobble, -0.07, 0.17)
+        var lag = (leadPos - tailPos) * 4.8
+        var tensionBlend = 0.25 + 0.75 * smoothTanh((lag * tailVel) * 12.0)
+        var signedAccel = leadAccel * smoothTanh(leadVel * 5.0)
+        var lagStretch = clampVal(Math.abs(lag) * tensionBlend * 0.28, -0.075, 0.135)
+        var velStretch = clampVal(Math.min(Math.abs(tailVel) * 4.0, 10.0) * 0.0075, 0.0, 0.055)
+        var accelKick = clampVal(clampVal(signedAccel * 2.6, -50.0, 50.0) * 0.0013, -0.048, 0.048)
+        var breathWobble = clampVal(breath * 0.68, -0.095, 0.10)
+        var stretch = clampVal(lagStretch + velStretch + accelKick + breathWobble, -0.10, 0.20)
         jellyScaleX = 1.0 + stretch
-        jellyScaleY = clampVal(1.0 / Math.pow(jellyScaleX, 0.54), 0.90, 1.05)
-        jellyLagPx = clampVal(-lag * 4.8, -6.0, 6.0)
+        jellyScaleY = clampVal(1.0 / Math.pow(jellyScaleX, 0.56), 0.89, 1.07)
+        jellyLagPx = clampVal(-lag * 4.2, -6.0, 6.0)
     }
 
     onVisualPositionChanged: {
@@ -95,12 +98,12 @@ Slider {
             var now = Date.now()
             var dt = sl._lastTickMs > 0 ? sl.clampVal((now - sl._lastTickMs) / 1000.0, 0.002, 0.033) : 0.016
             sl._lastTickMs = now
-            var h = dt * 0.5
-            for (var s = 0; s < 2; s++) {
-                var fT = (sl.leadPos - sl.tailPos) * 195.0 - sl.tailVel * 14.2
+            var h = dt * 0.25
+            for (var s = 0; s < 4; s++) {
+                var fT = (sl.leadPos - sl.tailPos) * 165.0 - sl.tailVel * 12.2
                 sl.tailVel += fT * h
                 sl.tailPos += sl.tailVel * h
-                var fB = -sl.breath * 128.0 - sl.breathVel * 9.0
+                var fB = -sl.breath * 115.0 - sl.breathVel * 7.6
                 sl.breathVel += fB * h
                 sl.breath += sl.breathVel * h
             }
